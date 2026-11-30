@@ -96,6 +96,7 @@ class GenerationHandler(
     }
 
     fun generateText(
+        conversationId: Uuid,
         settings: Settings,
         model: Model,
         messages: List<UIMessage>,
@@ -144,6 +145,7 @@ class GenerationHandler(
                     },
                 )
                 generateInternal(
+                    conversationId = conversationId,
                     assistant = assistant,
                     settings = settings,
                     messages = messages,
@@ -399,7 +401,7 @@ class GenerationHandler(
             providerSetting = provider,
             messages = requestMessages + UIMessage.user(instruction),
             // 工具定义和请求参数不变；总结不受聊天回复输出上限限制。
-            params = chatGenerationParams(assistant, model, provider, actualTools).copy(maxTokens = null),
+            params = chatGenerationParams(assistant, model, provider, actualTools, conversation.id).copy(maxTokens = null),
         )
         val message = result.choices.firstOrNull()?.message ?: error("压缩模型没有返回消息，原记录已保留")
         check(message.getTools().isEmpty()) { "压缩模型返回了工具调用而非摘要，原记录已保留" }
@@ -408,6 +410,7 @@ class GenerationHandler(
     }
 
     private suspend fun generateInternal(
+        conversationId: Uuid,
         assistant: Assistant,
         settings: Settings,
         messages: List<UIMessage>,
@@ -473,7 +476,7 @@ class GenerationHandler(
             }
             onUpdateMessages(messages)
         }
-        val params = chatGenerationParams(assistant, model, provider, tools)
+        val params = chatGenerationParams(assistant, model, provider, tools, conversationId)
         if (stream) {
             providerImpl.streamText(
                 providerSetting = provider,

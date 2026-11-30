@@ -70,7 +70,7 @@ data class TextGenerationParams(
      * 若自定义请求体中已存在 service_tier，则由用户显式配置覆盖（mergeCustomBody 后写入）。
      */
     val serviceTierPriority: Boolean = false,
-    /** 账号端点的会话缓存标识；为空时由提供商使用首条用户消息的稳定 ID。 */
+    /** Responses 请求的会话缓存标识；未指定时仅 ChatGPT 账号端点回退到首条用户消息的 ID。 */
     val sessionId: String? = null,
 )
 

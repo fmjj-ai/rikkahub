@@ -584,6 +584,7 @@ class ChatService(
 
             // start generating
             generationHandler.generateText(
+                conversationId = conversation.id,
                 settings = settings,
                 model = model,
                 processingStatus = session.processingStatus,

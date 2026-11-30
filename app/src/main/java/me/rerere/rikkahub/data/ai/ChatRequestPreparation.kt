@@ -22,6 +22,7 @@ internal fun chatGenerationParams(
     model: Model,
     provider: ProviderSetting,
     tools: List<Tool>,
+    conversationId: Uuid,
 ): TextGenerationParams = TextGenerationParams(
     model = model,
     temperature = assistant.temperature,
@@ -32,6 +33,7 @@ internal fun chatGenerationParams(
     customHeaders = assistant.customHeaders + model.customHeaders,
     customBody = assistant.customBodies + model.customBodies,
     serviceTierPriority = assistant.enablePriorityTier && provider is ProviderSetting.OpenAI,
+    sessionId = if (provider is ProviderSetting.OpenAI && provider.useResponseApi) conversationId.toString() else null,
 )
 
 internal suspend fun prepareChatMessages(

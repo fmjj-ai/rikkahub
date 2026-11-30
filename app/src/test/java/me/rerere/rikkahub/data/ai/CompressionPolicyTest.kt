@@ -11,6 +11,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.estimateTokens
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.uuid.Uuid
 
 class CompressionPolicyTest {
     @Test
@@ -64,12 +65,30 @@ class CompressionPolicyTest {
             reasoningLevel = ReasoningLevel.MAX,
             enablePriorityTier = true,
         )
-        val chat = chatGenerationParams(assistant, model, ProviderSetting.OpenAI(), emptyList())
+        val conversationId = Uuid.random()
+        val chat = chatGenerationParams(assistant, model, ProviderSetting.OpenAI(), emptyList(), conversationId)
         val summary = chat.copy(maxTokens = null)
         assertEquals(chat.customHeaders, summary.customHeaders)
         assertEquals(chat.tools, summary.tools)
         assertEquals(ReasoningLevel.MAX, summary.reasoningLevel)
         assertTrue(summary.serviceTierPriority)
-        assertFalse(chatGenerationParams(assistant, model, ProviderSetting.Claude(), emptyList()).serviceTierPriority)
+        assertFalse(chatGenerationParams(assistant, model, ProviderSetting.Claude(), emptyList(), conversationId).serviceTierPriority)
+    }
+
+    @Test
+    fun `only ordinary Responses uses the persistent conversation identity`() {
+        val assistant = Assistant()
+        val model = Model(modelId = "test")
+        val responses = ProviderSetting.OpenAI(useResponseApi = true)
+        val first = Uuid.random()
+        val second = Uuid.random()
+        fun session(id: Uuid, provider: ProviderSetting = responses) =
+            chatGenerationParams(assistant, model, provider, emptyList(), id).sessionId
+        assertEquals(first.toString(), session(first))
+        assertEquals(first.toString(), session(Uuid.parse(first.toString())))
+        assertEquals(second.toString(), session(second))
+        assertNull(session(first, responses.copy(useResponseApi = false)))
+        assertNull(session(first, ProviderSetting.ChatGPT()))
+        assertNull(session(first, ProviderSetting.Claude()))
     }
 }

@@ -79,6 +79,19 @@ class ResponseAPI(
     private val client: OkHttpClient,
     private val keyRoulette: KeyRoulette = KeyRoulette.default()
 ) : OpenAIImpl {
+    private fun Request.Builder.configureApiKeyRequest(
+        provider: ProviderSetting.OpenAI,
+        params: TextGenerationParams,
+    ): Request.Builder = apply {
+        val custom = params.customHeaders.toHeaders()
+        headers(custom)
+        if (custom["X-Session-ID"] == null) {
+            params.sessionId?.let { header("X-Session-ID", it) }
+        }
+        addHeader("Authorization", "Bearer ${keyRoulette.next(provider.apiKey, provider.id.toString())}")
+        configureReferHeaders(provider.baseUrl)
+    }
+
     override suspend fun generateText(
         providerSetting: ProviderSetting.OpenAI,
         messages: List<UIMessage>,
@@ -92,14 +105,9 @@ class ResponseAPI(
         )
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}/responses")
-            .headers(params.customHeaders.toHeaders())
+            .configureApiKeyRequest(providerSetting, params)
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
-            .addHeader(
-                "Authorization",
-                "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
-            )
             .addHeader("Content-Type", "application/json")
-            .configureReferHeaders(providerSetting.baseUrl)
             .build()
 
         val response = client.newCall(request).awaitText()
@@ -119,11 +127,7 @@ class ResponseAPI(
         endpoint = ResponsesEndpoint(
             url = "${providerSetting.baseUrl}/responses",
             capabilities = resolveResponseProviderCapabilities(providerSetting.baseUrl.toHttpUrl().host),
-            configureRequest = {
-                headers(params.customHeaders.toHeaders())
-                addHeader("Authorization", "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}")
-                configureReferHeaders(providerSetting.baseUrl)
-            },
+            configureRequest = { configureApiKeyRequest(providerSetting, params) },
         ),
         messages = messages,
         params = params,
