@@ -1,5 +1,6 @@
 package me.rerere.ai.provider.providers
 
+import android.util.Log
 import kotlinx.coroutines.runBlocking
 import me.rerere.ai.provider.AccountCredentialProvider
 import me.rerere.ai.provider.CustomHeader
@@ -60,6 +61,11 @@ private class AccountTokenAuthenticator(
         // OkHttp 在自己的线程上同步调用 Authenticator
         val credential = runCatching {
             runBlocking { credentials.getCredential(tag.setting, rejectedAccessToken = rejected) }
+        }.onFailure { error ->
+            if (error is InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            Log.w("AccountAuth", "401 credential refresh failed: ${error.javaClass.simpleName}")
         }.getOrNull() ?: return null
         if (credential.accessToken == rejected) return null
         return response.request.newBuilder()

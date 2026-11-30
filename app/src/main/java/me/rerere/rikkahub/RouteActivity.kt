@@ -32,8 +32,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -41,6 +44,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -49,14 +53,6 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import coil3.ImageLoader
-import coil3.compose.setSingletonImageLoaderFactory
-import coil3.gif.AnimatedImageDecoder
-import coil3.gif.GifDecoder
-import coil3.network.cachecontrol.CacheControlCacheStrategy
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import coil3.request.crossfade
-import coil3.svg.SvgDecoder
 import com.dokar.sonner.Toaster
 import com.dokar.sonner.rememberToasterState
 import kotlinx.serialization.Serializable
@@ -150,7 +146,6 @@ private const val TAG = "RouteActivity"
 
 class RouteActivity : ComponentActivity() {
     private val highlighter by inject<Highlighter>()
-    private val okHttpClient by inject<OkHttpClient>()
     private val settingsStore by inject<SettingsStore>()
     private var navStack: MutableList<NavKey>? = null
 
@@ -181,25 +176,6 @@ class RouteActivity : ComponentActivity() {
         }
         setContent {
             RikkahubTheme {
-                setSingletonImageLoaderFactory { context ->
-                    ImageLoader.Builder(context)
-                        .crossfade(true)
-                        .components {
-                            add(
-                                OkHttpNetworkFetcherFactory(
-                                    callFactory = { okHttpClient },
-                                    cacheStrategy = { CacheControlCacheStrategy() },
-                                )
-                            )
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                add(AnimatedImageDecoder.Factory())
-                            } else {
-                                add(GifDecoder.Factory())
-                            }
-                            add(SvgDecoder.Factory(scaleToDensity = true))
-                        }
-                        .build()
-                }
                 AppRoutes()
             }
         }
@@ -213,25 +189,25 @@ class RouteActivity : ComponentActivity() {
 
     @Composable
     private fun ShareHandler(backStack: MutableList<NavKey>) {
-        val shareIntent = remember {
-            Intent().apply {
-                action = intent?.action
-                putExtra(Intent.EXTRA_TEXT, intent?.getStringExtra(Intent.EXTRA_TEXT))
-                putExtra(Intent.EXTRA_STREAM, intent?.getStringExtra(Intent.EXTRA_STREAM))
-                putExtra(Intent.EXTRA_PROCESS_TEXT, intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT))
-            }
-        }
-
+        var shareConsumed by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(backStack) {
-            when (shareIntent.action) {
+            if (shareConsumed) return@LaunchedEffect
+            val currentIntent = intent ?: return@LaunchedEffect
+            when (currentIntent.action) {
                 Intent.ACTION_SEND -> {
-                    val text = shareIntent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
-                    val imageUri = shareIntent.getStringExtra(Intent.EXTRA_STREAM)
-                    backStack.add(Screen.ShareHandler(text, imageUri))
+                    val text = currentIntent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                    val streamUri = IntentCompat.getParcelableExtra(
+                        currentIntent,
+                        Intent.EXTRA_STREAM,
+                        android.net.Uri::class.java,
+                    )?.toString() ?: currentIntent.getStringExtra(Intent.EXTRA_STREAM)
+                    shareConsumed = true
+                    backStack.add(Screen.ShareHandler(text, streamUri))
                 }
 
                 Intent.ACTION_PROCESS_TEXT -> {
-                    val text = shareIntent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString() ?: ""
+                    val text = currentIntent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
+                    shareConsumed = true
                     backStack.add(Screen.ShareHandler(text, null))
                 }
             }
@@ -267,16 +243,16 @@ class RouteActivity : ComponentActivity() {
         }
         val migrationState by DatabaseMigrationTracker.state.collectAsStateWithLifecycle()
 
-        val defaultChatScreen = Screen.Chat(
-            id = if (readBooleanPreference("create_new_conversation_on_start", true)) {
+        val createNewOnStart = readBooleanPreference("create_new_conversation_on_start", true)
+        val savedConversationId = readStringPreference("lastConversationId", "")
+        val defaultChatScreen = remember(createNewOnStart) {
+            val resolvedId = if (createNewOnStart) {
                 Uuid.random().toString()
             } else {
-                readStringPreference(
-                    "lastConversationId",
-                    Uuid.random().toString()
-                ) ?: Uuid.random().toString()
+                savedConversationId?.takeIf { Uuid.parseOrNull(it) != null } ?: Uuid.random().toString()
             }
-        )
+            Screen.Chat(id = resolvedId)
+        }
 
         val backStack = rememberNavBackStack(defaultChatScreen)
         SideEffect { this@RouteActivity.navStack = backStack }
@@ -286,10 +262,11 @@ class RouteActivity : ComponentActivity() {
         val expandedNavigationEnabled = settings.displaySetting.enableExpandedNavigation && isPhoneLayout()
         val expandedNavigation by rememberUpdatedState(expandedNavigationEnabled)
         val unanchoredOrigins = remember { mutableStateMapOf<String, String>() }
+        val navigator = remember(backStack, unanchoredOrigins) { Navigator(backStack, unanchoredOrigins) }
 
         SharedTransitionLayout {
             CompositionLocalProvider(
-                LocalNavController provides Navigator(backStack, unanchoredOrigins),
+                LocalNavController provides navigator,
                 LocalExpandedNavigation provides expandedNavigationEnabled,
                 LocalUnanchoredNavigation provides unanchoredOrigins,
                 LocalSharedTransitionScope provides this,
@@ -360,7 +337,7 @@ class RouteActivity : ComponentActivity() {
                                     slideOutHorizontally { it }
                             }
                         },
-                        predictivePopTransitionSpec = {
+                        predictivePopTransitionSpec = { _ ->
                             val sourceKey = targetState.entries.lastOrNull()?.contentKey
                             val destinationKey = initialState.entries.lastOrNull()?.contentKey
                             if (expandedNavigation && destinationKey != null && sourceKey != null &&

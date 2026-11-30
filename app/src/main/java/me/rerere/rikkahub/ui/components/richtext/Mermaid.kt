@@ -1,7 +1,10 @@
 package me.rerere.rikkahub.ui.components.richtext
 
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
+import android.util.Log
 import android.webkit.JavascriptInterface
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +18,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +45,8 @@ import me.rerere.rikkahub.utils.escapeHtml
 import me.rerere.rikkahub.utils.exportImage
 import me.rerere.rikkahub.utils.toCssHex
 
+private const val TAG = "Mermaid"
+
 @Composable
 fun Mermaid(
     code: String,
@@ -52,34 +59,48 @@ fun Mermaid(
     val toaster = LocalToaster.current
     val navController = LocalNavController.current
 
+    val currentContext by rememberUpdatedState(context)
+    val currentActivity by rememberUpdatedState(activity)
+    val currentToaster by rememberUpdatedState(toaster)
+
     val jsInterface = remember {
+        val mainHandler = Handler(Looper.getMainLooper())
         MermaidInterface(
             onExportImage = { base64Image ->
+                val ctx = currentContext
+                val act = currentActivity
+                val toast = currentToaster
                 runCatching {
-                    activity?.let {
-                        try {
-                            val imageBytes = Base64.decode(base64Image, Base64.DEFAULT)
-                            val bitmap =
-                                BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-                            context.exportImage(
-                                it,
-                                bitmap,
-                                "mermaid_${System.currentTimeMillis()}.png"
-                            )
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
+                    require(base64Image.isNotBlank()) { "Empty mermaid image data" }
+                    val targetActivity = checkNotNull(act) { "Activity is not available" }
+                    val imageBytes = Base64.decode(base64Image, Base64.DEFAULT)
+                    val bitmap = checkNotNull(
+                        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                    ) { "Failed to decode mermaid bitmap" }
+                    try {
+                        ctx.exportImage(
+                            targetActivity,
+                            bitmap,
+                            "mermaid_${System.currentTimeMillis()}.png"
+                        )
+                    } finally {
+                        bitmap.recycle()
                     }
-                    toaster.show(
-                        context.getString(R.string.mermaid_export_success),
-                        type = ToastType.Success
-                    )
+                }.onSuccess {
+                    mainHandler.post {
+                        toast.show(
+                            ctx.getString(R.string.mermaid_export_success),
+                            type = ToastType.Success
+                        )
+                    }
                 }.onFailure {
-                    it.printStackTrace()
-                    toaster.show(
-                        context.getString(R.string.mermaid_export_failed),
-                        type = ToastType.Error
-                    )
+                    Log.e(TAG, "Failed to export mermaid image", it)
+                    mainHandler.post {
+                        toast.show(
+                            ctx.getString(R.string.mermaid_export_failed),
+                            type = ToastType.Error
+                        )
+                    }
                 }
             }
         )

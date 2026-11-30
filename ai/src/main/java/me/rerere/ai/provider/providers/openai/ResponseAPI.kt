@@ -44,12 +44,11 @@ import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.KeyRoulette
 import me.rerere.ai.util.configureReferHeaders
 import me.rerere.ai.util.encodeBase64
+import me.rerere.ai.util.extractSseFailure
 import me.rerere.ai.util.json
 import me.rerere.ai.util.mergeCustomBody
-import me.rerere.ai.util.parseErrorDetail
-import me.rerere.ai.util.stringSafe
 import me.rerere.ai.util.toHeaders
-import me.rerere.common.http.await
+import me.rerere.common.http.awaitText
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.jsonPrimitiveOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -103,19 +102,13 @@ class ResponseAPI(
             .configureReferHeaders(providerSetting.baseUrl)
             .build()
 
-        Log.i(TAG, "generateText: ${json.encodeToString(requestBody)}")
-
-        val response = client.newCall(request).await()
+        val response = client.newCall(request).awaitText()
         if (!response.isSuccessful) {
-            throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
+            throw Exception("Failed to get response: ${response.code} ${response.body}")
         }
 
-        val bodyStr = response.body?.string() ?: ""
-        Log.i(TAG, "generateText: $bodyStr")
-        val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
-        val output = parseResponseOutput(bodyJson)
-
-        return output
+        val bodyJson = json.parseToJsonElement(response.body).jsonObject
+        return parseResponseOutput(bodyJson)
     }
 
     override suspend fun streamText(
@@ -142,7 +135,6 @@ class ResponseAPI(
         params: TextGenerationParams,
     ): Flow<MessageChunk> = callbackFlow {
         val requestBody = buildRequestBody(
-            providerSetting = ProviderSetting.OpenAI(baseUrl = endpoint.url),
             messages = messages,
             params = params,
             stream = true,
@@ -206,11 +198,7 @@ class ResponseAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                val detail = runCatching {
-                    response?.body?.stringSafe()?.takeIf { it.isNotBlank() }
-                        ?.let { Json.parseToJsonElement(it).parseErrorDetail() }
-                }.getOrNull()
-                close(detail ?: t ?: IllegalStateException("响应连接失败（HTTP ${response?.code}）"))
+                close(extractSseFailure(t, response, "响应连接失败（HTTP ${response?.code}）"))
             }
 
             override fun onClosed(eventSource: EventSource) {
@@ -234,6 +222,18 @@ class ResponseAPI(
         params: TextGenerationParams,
         stream: Boolean,
         capabilities: ResponseProviderCapabilities = resolveResponseProviderCapabilities(providerSetting.baseUrl.toHttpUrl().host),
+    ): JsonObject = buildRequestBody(
+        messages = messages,
+        params = params,
+        stream = stream,
+        capabilities = capabilities,
+    )
+
+    internal fun buildRequestBody(
+        messages: List<UIMessage>,
+        params: TextGenerationParams,
+        stream: Boolean,
+        capabilities: ResponseProviderCapabilities,
     ): JsonObject {
         return buildJsonObject {
             put("model", params.model.modelId)

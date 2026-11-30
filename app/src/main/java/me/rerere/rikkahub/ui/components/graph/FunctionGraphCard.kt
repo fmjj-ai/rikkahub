@@ -81,6 +81,8 @@ import me.rerere.rikkahub.ui.components.richtext.MathInline
 
 // 每次点击把对应轴的单位长度拉长 25%。
 private const val AXIS_STRETCH_STEP = 1.25
+private val CURVE_DASH_EFFECT_LONG by lazy { PathEffect.dashPathEffect(floatArrayOf(12f, 6f)) }
+private val CURVE_DASH_EFFECT_SHORT by lazy { PathEffect.dashPathEffect(floatArrayOf(3f, 5f)) }
 
 @Composable
 fun FunctionGraphCard(spec: GraphSpec, modifier: Modifier = Modifier) {
@@ -229,9 +231,14 @@ private fun GraphAxisControls(ratioLabel: String, modifier: Modifier = Modifier,
 }
 
 @Composable
-private fun graphColors(): List<Color> = with(MaterialTheme.colorScheme) {
-    listOf(primary, tertiary, secondary, error) + List(46) { index ->
-        Color.hsv((index * 137.508f + 30f) % 360f, 0.65f, if (surface.red < 0.5f) 0.95f else 0.65f)
+private fun graphColors(): List<Color> {
+    val colorScheme = MaterialTheme.colorScheme
+    return remember(colorScheme) {
+        with(colorScheme) {
+            listOf(primary, tertiary, secondary, error) + List(46) { index ->
+                Color.hsv((index * 137.508f + 30f) % 360f, 0.65f, if (surface.red < 0.5f) 0.95f else 0.65f)
+            }
+        }
     }
 }
 
@@ -287,8 +294,8 @@ private fun FunctionGraphLegend(spec: GraphSpec, modifier: Modifier = Modifier) 
 }
 
 private fun curveEffect(index: Int): PathEffect? = when (index % 3) {
-    1 -> PathEffect.dashPathEffect(floatArrayOf(12f, 6f))
-    2 -> PathEffect.dashPathEffect(floatArrayOf(3f, 5f))
+    1 -> CURVE_DASH_EFFECT_LONG
+    2 -> CURVE_DASH_EFFECT_SHORT
     else -> null
 }
 
@@ -336,28 +343,45 @@ internal fun FunctionGraphCanvas(
     val markers = remember(spec) { resolveGraphMarkers(spec) }
     val density = LocalDensity.current
     val sampling = current?.viewport != viewport
-    val paths = remember(current, viewport, canvasSize) {
-        current?.curves?.map { curve ->
-            Path().apply {
-                curve.segments.forEach { segment ->
-                    var previousEnd: GraphPoint? = null
-                    segment.zipWithNext().forEach { (a, b) ->
-                        val clipped = clipGraphLine(a, b, viewport)
-                        clipped?.let { (start, end) ->
-                            fun px(x: Double) = ((x - viewport.xMin) / viewport.width * canvasSize.width).toFloat()
-                            fun py(y: Double) = ((viewport.yMax - y) / viewport.height * canvasSize.height).toFloat()
-                            if (previousEnd != start) moveTo(px(start.x), py(start.y))
-                            lineTo(px(end.x), py(end.y))
-                            previousEnd = end
+    val (paths, hasVisibleSegment) = remember(current, viewport, canvasSize) {
+        if (current == null) {
+            emptyList<Path>() to false
+        } else {
+            var anyVisible = false
+            val widthScale = canvasSize.width / viewport.width
+            val heightScale = canvasSize.height / viewport.height
+            val builtPaths = current.curves.map { curve ->
+                Path().apply {
+                    curve.segments.forEach { segment ->
+                        var previousEnd: GraphPoint? = null
+                        for (i in 0 until segment.size - 1) {
+                            val clipped = clipGraphLine(segment[i], segment[i + 1], viewport)
+                            if (clipped != null) {
+                                anyVisible = true
+                                val (start, end) = clipped
+                                if (previousEnd != start) {
+                                    moveTo(
+                                        ((start.x - viewport.xMin) * widthScale).toFloat(),
+                                        ((viewport.yMax - start.y) * heightScale).toFloat(),
+                                    )
+                                }
+                                lineTo(
+                                    ((end.x - viewport.xMin) * widthScale).toFloat(),
+                                    ((viewport.yMax - end.y) * heightScale).toFloat(),
+                                )
+                                previousEnd = end
+                            } else {
+                                previousEnd = null
+                            }
                         }
-                        if (clipped == null) previousEnd = null
                     }
                 }
             }
-        }.orEmpty()
+            builtPaths to anyVisible
+        }
     }
     val roughTicks = graphTicks(viewport.xMin, viewport.xMax)
-    val roughStep = roughTicks.zipWithNext().firstOrNull()?.let { it.second - it.first } ?: viewport.width
+    val roughStep = if (roughTicks.size >= 2) roughTicks[1] - roughTicks[0] else viewport.width
     val labelWidth = roughTicks.maxOfOrNull {
         textMeasurer.measure(formatGraphCoordinate(it, roughStep), labelStyle).size.width
     } ?: 0
@@ -474,9 +498,7 @@ internal fun FunctionGraphCanvas(
             }
         }
         if (current == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
-        else if (!sampling && (current.error != null || current.curves.all { curve ->
-                curve.segments.none { points -> points.zipWithNext().any { (a, b) -> clipGraphLine(a, b, viewport) != null } }
-            })) {
+        else if (!sampling && (current.error != null || !hasVisibleSegment)) {
             Surface(Modifier.align(Alignment.Center).padding(16.dp), shape = MaterialTheme.shapes.small) {
                 Text(current.error ?: "当前视窗没有可见的有效曲线", Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall)
             }
@@ -497,15 +519,42 @@ internal fun clipGraphLine(a: GraphPoint, b: GraphPoint, view: GraphViewport): P
     if (!dx.isFinite() || !dy.isFinite()) return null
     var low = 0.0
     var high = 1.0
-    val p = doubleArrayOf(-dx, dx, -dy, dy)
-    val q = doubleArrayOf(a.x - view.xMin, view.xMax - a.x, a.y - view.yMin, view.yMax - a.y)
-    for (index in 0..3) {
-        if (p[index] == 0.0) { if (q[index] < 0.0) return null }
-        else {
-            val ratio = q[index] / p[index]
-            if (p[index] < 0.0) low = maxOf(low, ratio) else high = minOf(high, ratio)
-            if (low > high) return null
-        }
+
+    val qLeft = a.x - view.xMin
+    if (-dx == 0.0) {
+        if (qLeft < 0.0) return null
+    } else {
+        val ratio = qLeft / -dx
+        if (-dx < 0.0) low = maxOf(low, ratio) else high = minOf(high, ratio)
+        if (low > high) return null
     }
+
+    val qRight = view.xMax - a.x
+    if (dx == 0.0) {
+        if (qRight < 0.0) return null
+    } else {
+        val ratio = qRight / dx
+        if (dx < 0.0) low = maxOf(low, ratio) else high = minOf(high, ratio)
+        if (low > high) return null
+    }
+
+    val qBottom = a.y - view.yMin
+    if (-dy == 0.0) {
+        if (qBottom < 0.0) return null
+    } else {
+        val ratio = qBottom / -dy
+        if (-dy < 0.0) low = maxOf(low, ratio) else high = minOf(high, ratio)
+        if (low > high) return null
+    }
+
+    val qTop = view.yMax - a.y
+    if (dy == 0.0) {
+        if (qTop < 0.0) return null
+    } else {
+        val ratio = qTop / dy
+        if (dy < 0.0) low = maxOf(low, ratio) else high = minOf(high, ratio)
+        if (low > high) return null
+    }
+
     return GraphPoint(a.x + low * dx, a.y + low * dy) to GraphPoint(a.x + high * dx, a.y + high * dy)
 }

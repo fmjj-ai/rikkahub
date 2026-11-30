@@ -10,7 +10,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
+import me.rerere.common.http.awaitText
 import me.rerere.search.SearchResult.SearchResultItem
+import me.rerere.search.SearchService.Companion.httpClient
+import okhttp3.Request
 import org.jsoup.Jsoup
 import java.net.URLEncoder
 import java.util.Locale
@@ -41,28 +44,34 @@ object BingSearchService : SearchService<SearchServiceOptions.BingLocalOptions> 
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.BingLocalOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSearchCatching {
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
             val url = "https://www.bing.com/search?q=" + URLEncoder.encode(query, "UTF-8")
             val locale = Locale.getDefault()
             val acceptLanguage = "${locale.language}-${locale.country},${locale.language}"
-            val doc = Jsoup.connect(url)
-                .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            val request = Request.Builder()
+                .url(url)
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                )
                 .header(
                     "Accept",
                     "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8"
                 )
                 .header("Accept-Language", acceptLanguage)
-                .header("Accept-Encoding", "gzip, deflate, sdch")
-                .header("Accept-Charset", "utf-8")
-                .header("Connection", "keep-alive")
-                .referrer("https://www.bing.com/")
-                .cookie("SRCHHPGUSR", "ULSR=1")
-                .timeout(5000)
+                .header("Referer", "https://www.bing.com/")
+                .header("Cookie", "SRCHHPGUSR=ULSR=1")
                 .get()
+                .build()
+            val response = httpClient.newCall(request).awaitText()
+            if (!response.isSuccessful) {
+                error("Bing search HTTP ${response.code}")
+            }
+            val doc = Jsoup.parse(response.body, url)
 
             // 解析搜索结果
-            val results = doc.select("li.b_algo").map { element ->
+            val results = doc.select("li.b_algo").take(commonOptions.resultSize).map { element ->
                 val title = element.select("h2").text()
                 val link = element.select("h2 > a").attr("href")
                 val snippet = element.select(".b_caption p").text()

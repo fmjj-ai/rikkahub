@@ -120,7 +120,7 @@ class ProviderMergeTest {
     @Test
     fun `same key and url with different request strategies still conflict`() {
         val a = ProviderSetting.OpenAI(apiKey = "same", baseUrl = "https://example.com/v1")
-        listOf(a.copy(useResponseApi = true), a.copy(chatCompletionsPath = "/custom/chat"),
+        listOf(a.copy(useResponseApi = !a.useResponseApi), a.copy(chatCompletionsPath = "/custom/chat"),
             a.copy(includeHistoryReasoning = false)).forEach { other ->
             assertEquals(2, buildProviderMergePlan(a, listOf(other)).conflicts.single().options.size)
         }

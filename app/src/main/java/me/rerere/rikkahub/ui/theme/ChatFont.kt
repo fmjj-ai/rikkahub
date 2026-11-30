@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.theme
 
 import android.content.Context
 import android.graphics.Typeface
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -47,10 +48,13 @@ fun DisplaySetting.resolveChatFontFamily(context: Context): FontFamily = when (c
 private fun loadCustomFontFamily(context: Context, relativePath: String): FontFamily? {
     val file = resolveFilesDirFile(context, relativePath) ?: return null
     if (!file.isFile) return null
-    return runCatching {
+    return try {
         Typeface.createFromFile(file)
         FontFamily(Font(file))
-    }.getOrNull()
+    } catch (e: Exception) {
+        Log.w("ChatFont", "Failed to load custom font: $relativePath", e)
+        null
+    }
 }
 
 private fun resolveFilesDirFile(context: Context, relativePath: String): File? {

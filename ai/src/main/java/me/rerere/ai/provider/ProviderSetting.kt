@@ -34,10 +34,21 @@ sealed class ProviderSetting {
     abstract val description: @Composable() () -> Unit
     abstract val shortDescription: @Composable() () -> Unit
 
-    abstract fun addModel(model: Model): ProviderSetting
-    abstract fun editModel(model: Model): ProviderSetting
-    abstract fun delModel(model: Model): ProviderSetting
-    abstract fun moveMove(from: Int, to: Int): ProviderSetting
+    fun addModel(model: Model): ProviderSetting = copyProvider(models = models + model)
+
+    fun editModel(model: Model): ProviderSetting =
+        copyProvider(models = models.map { if (it.id == model.id) model.copy() else it })
+
+    fun delModel(model: Model): ProviderSetting =
+        copyProvider(models = models.filterNot { it.id == model.id })
+
+    fun moveMove(from: Int, to: Int): ProviderSetting {
+        if (from == to || from !in models.indices || to !in models.indices) return this
+        return copyProvider(models = models.toMutableList().apply {
+            add(to, removeAt(from))
+        })
+    }
+
     abstract fun copyProvider(
         id: Uuid = this.id,
         enabled: Boolean = this.enabled,
@@ -63,31 +74,9 @@ sealed class ProviderSetting {
         var apiKey: String = "",
         var baseUrl: String = "https://api.openai.com/v1",
         var chatCompletionsPath: String = "/chat/completions",
-        var useResponseApi: Boolean = false,
+        var useResponseApi: Boolean = true,
         var includeHistoryReasoning: Boolean = true,
     ) : ProviderSetting() {
-        override fun addModel(model: Model): ProviderSetting {
-            return copy(models = models + model)
-        }
-
-        override fun editModel(model: Model): ProviderSetting {
-            return copy(models = models.map { if (it.id == model.id) model.copy() else it })
-        }
-
-        override fun delModel(model: Model): ProviderSetting {
-            return copy(models = models.filter { it.id != model.id })
-        }
-
-        override fun moveMove(
-            from: Int,
-            to: Int
-        ): ProviderSetting {
-            return copy(models = models.toMutableList().apply {
-                val model = removeAt(from)
-                add(to, model)
-            })
-        }
-
         override fun copyProvider(
             id: Uuid,
             enabled: Boolean,
@@ -131,28 +120,6 @@ sealed class ProviderSetting {
         var location: String = "us-central1", // only for vertex AI service account
         var projectId: String = "", // only for vertex AI service account
     ) : ProviderSetting() {
-        override fun addModel(model: Model): ProviderSetting {
-            return copy(models = models + model)
-        }
-
-        override fun editModel(model: Model): ProviderSetting {
-            return copy(models = models.map { if (it.id == model.id) model.copy() else it })
-        }
-
-        override fun delModel(model: Model): ProviderSetting {
-            return copy(models = models.filter { it.id != model.id })
-        }
-
-        override fun moveMove(
-            from: Int,
-            to: Int
-        ): ProviderSetting {
-            return copy(models = models.toMutableList().apply {
-                val model = removeAt(from)
-                add(to, model)
-            })
-        }
-
         override fun copyProvider(
             id: Uuid,
             enabled: Boolean,
@@ -192,28 +159,6 @@ sealed class ProviderSetting {
         var promptCaching: Boolean = false,
         var promptCacheTtl: ClaudePromptCacheTtl = ClaudePromptCacheTtl.FIVE_MINUTES,
     ) : ProviderSetting() {
-        override fun addModel(model: Model): ProviderSetting {
-            return copy(models = models + model)
-        }
-
-        override fun editModel(model: Model): ProviderSetting {
-            return copy(models = models.map { if (it.id == model.id) model.copy() else it })
-        }
-
-        override fun delModel(model: Model): ProviderSetting {
-            return copy(models = models.filter { it.id != model.id })
-        }
-
-        override fun moveMove(
-            from: Int,
-            to: Int
-        ): ProviderSetting {
-            return copy(models = models.toMutableList().apply {
-                val model = removeAt(from)
-                add(to, model)
-            })
-        }
-
         override fun copyProvider(
             id: Uuid,
             enabled: Boolean,
@@ -259,25 +204,6 @@ sealed class ProviderSetting {
         val google: ProviderSetting.Google? = null,
         val claude: ProviderSetting.Claude? = null,
     ) : ProviderSetting() {
-        override fun addModel(model: Model): ProviderSetting {
-            return copy(models = models + model)
-        }
-
-        override fun editModel(model: Model): ProviderSetting {
-            return copy(models = models.map { if (it.id == model.id) model.copy() else it })
-        }
-
-        override fun delModel(model: Model): ProviderSetting {
-            return copy(models = models.filter { it.id != model.id })
-        }
-
-        override fun moveMove(from: Int, to: Int): ProviderSetting {
-            return copy(models = models.toMutableList().apply {
-                val model = removeAt(from)
-                add(to, model)
-            })
-        }
-
         override fun copyProvider(
             id: Uuid,
             enabled: Boolean,
@@ -378,12 +304,6 @@ sealed class ProviderSetting {
         override val credential: OAuthCredential? = null,
     ) : Account() {
         override fun withCredential(credential: OAuthCredential?): Account = copy(credential = credential)
-        override fun addModel(model: Model): ProviderSetting = copy(models = models + model)
-        override fun editModel(model: Model): ProviderSetting =
-            copy(models = models.map { if (it.id == model.id) model else it })
-        override fun delModel(model: Model): ProviderSetting = copy(models = models.filterNot { it.id == model.id })
-        override fun moveMove(from: Int, to: Int): ProviderSetting =
-            copy(models = models.toMutableList().apply { add(to, removeAt(from)) })
 
         override fun copyProvider(
             id: Uuid,

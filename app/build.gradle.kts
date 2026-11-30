@@ -1,4 +1,3 @@
-import com.android.build.api.dsl.Packaging
 import com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
@@ -123,8 +122,6 @@ android {
     }
     androidResources {
         generateLocaleConfig = true
-        // 三张历史 banner 没有运行时引用，保留源码但不带入安装包。
-        ignoreAssetsPatterns += "banner"
     }
     packaging {
         jniLibs {
@@ -169,6 +166,8 @@ kotlin {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.appcompat)
+    implementation(libs.material)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.work.runtime.ktx)
@@ -222,6 +221,7 @@ dependencies {
     // okhttp
     implementation(libs.okhttp)
     implementation(libs.okhttp.sse)
+    implementation(libs.okhttp.logging)
     implementation(libs.retrofit)
     implementation(libs.retrofit.serialization.json)
 
@@ -280,6 +280,10 @@ dependencies {
     // Toast (Sonner)
     implementation(libs.sonner)
 
+    // FloatingX
+    implementation(libs.floatingx)
+    implementation(libs.floatingx.compose)
+
     // Reorderable (https://github.com/Calvin-LL/Reorderable/)
     implementation(libs.reorderable)
 
@@ -321,11 +325,7 @@ dependencies {
     implementation(project(":material3"))
     implementation(project(":workspace"))
     implementation(project(":oauth"))
-    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar", "*.aar"))))
     implementation(kotlin("reflect"))
-
-    // Leak Canary
-    // debugImplementation(libs.leakcanary.android)
 
     // tests
     testImplementation(libs.junit)

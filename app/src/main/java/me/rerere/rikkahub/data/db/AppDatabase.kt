@@ -81,8 +81,6 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun workspaceDao(): WorkspaceDAO
 
-    abstract fun mediaCreationDao(): me.rerere.rikkahub.data.db.dao.MediaCreationDAO
-
     abstract fun folderDao(): FolderDAO
 }
 

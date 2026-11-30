@@ -338,21 +338,25 @@ class FilesManager(
             }
 
             image.startsWith("http") -> {
-                runCatching {
-                    val url = URL(image)
-                    val connection = url.openConnection() as HttpURLConnection
+                val connection = (URL(image).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                }
+                try {
                     connection.connect()
-
-                    if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                        val bitmap = BitmapFactory.decodeStream(connection.inputStream)
-                        activityContext.exportImage(activity, bitmap)
-                    } else {
-                        Log.e(
-                            TAG,
-                            "saveMessageImage: Failed to download image from $image, response code: ${connection.responseCode}"
-                        )
+                    check(connection.responseCode == HttpURLConnection.HTTP_OK) {
+                        "Failed to download image from $image, HTTP ${connection.responseCode}"
                     }
-                }.getOrNull()
+                    val bitmap = connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                        ?: error("Failed to decode downloaded image from $image")
+                    try {
+                        activityContext.exportImage(activity, bitmap)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                } finally {
+                    connection.disconnect()
+                }
             }
 
             else -> error("Invalid image format")
@@ -368,14 +372,16 @@ class FilesManager(
             emptyList()
         }
 
+        val existingEntities = repository.listByFolder(folder).first()
+        val existingByPath = existingEntities.associateBy { it.relativePath }
+
         // 磁盘 -> 数据库：补录尚未登记的文件
         var inserted = 0
-        val diskRelativePaths = HashSet<String>()
+        val diskRelativePaths = HashSet<String>(diskFiles.size)
         diskFiles.forEach { file ->
             val relativePath = "${folder}/${file.name}"
             diskRelativePaths.add(relativePath)
-            val existing = repository.getByPath(relativePath)
-            if (existing == null) {
+            if (relativePath !in existingByPath) {
                 val now = System.currentTimeMillis()
                 val displayName = file.name
                 val mimeType = guessMimeType(file, displayName)
@@ -396,7 +402,7 @@ class FilesManager(
 
         // 数据库 -> 磁盘：清理文件已不存在的孤儿记录
         var removed = 0
-        repository.listByFolder(folder).first().forEach { entity ->
+        existingEntities.forEach { entity ->
             if (entity.relativePath !in diskRelativePaths && !getFile(entity).isFile) {
                 removed += repository.deleteByPath(entity.relativePath)
             }

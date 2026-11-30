@@ -1,26 +1,40 @@
 package me.rerere.rikkahub.ui.pages.backup
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.WebDavConfig
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.sync.S3BackupItem
+import me.rerere.rikkahub.data.sync.S3Sync
 import me.rerere.rikkahub.data.sync.importer.ChatboxImporter
 import me.rerere.rikkahub.data.sync.importer.CherryStudioProviderImporter
 import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
-import me.rerere.rikkahub.data.sync.S3BackupItem
-import me.rerere.rikkahub.data.sync.S3Sync
 import me.rerere.rikkahub.utils.UiState
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
 
 private const val TAG = "BackupVM"
+
+enum class LocalImportType {
+    LOCAL,
+    CHATBOX,
+    CHERRY,
+}
 
 class BackupVM(
     private val settingsStore: SettingsStore,
@@ -28,18 +42,39 @@ class BackupVM(
     private val s3Sync: S3Sync,
     private val conversationRepository: ConversationRepository,
 ) : ViewModel() {
-    val settings = settingsStore.settingsFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Eagerly,
-        initialValue = Settings.dummy()
-    )
+    val settings: StateFlow<Settings> = settingsStore.settingsFlow
 
     val webDavBackupItems = MutableStateFlow<UiState<List<WebDavBackupItem>>>(UiState.Idle)
     val s3BackupItems = MutableStateFlow<UiState<List<S3BackupItem>>>(UiState.Idle)
 
+    private val _isExporting = MutableStateFlow(false)
+    val isExporting: StateFlow<Boolean> = _isExporting.asStateFlow()
+
+    private val _restoringImportType = MutableStateFlow<LocalImportType?>(null)
+    val restoringImportType: StateFlow<LocalImportType?> = _restoringImportType.asStateFlow()
+
+    private val _isWebDavBackingUp = MutableStateFlow(false)
+    val isWebDavBackingUp: StateFlow<Boolean> = _isWebDavBackingUp.asStateFlow()
+
+    private val _webDavRestoringItemId = MutableStateFlow<String?>(null)
+    val webDavRestoringItemId: StateFlow<String?> = _webDavRestoringItemId.asStateFlow()
+
+    private val _isS3BackingUp = MutableStateFlow(false)
+    val isS3BackingUp: StateFlow<Boolean> = _isS3BackingUp.asStateFlow()
+
+    private val _s3RestoringItemId = MutableStateFlow<String?>(null)
+    val s3RestoringItemId: StateFlow<String?> = _s3RestoringItemId.asStateFlow()
+
     init {
-        loadBackupFileItems()
-        loadS3BackupFileItems()
+        viewModelScope.launch {
+            val loaded = settingsStore.awaitLoaded()
+            if (loaded.webDavConfig.url.isNotBlank()) {
+                loadBackupFileItems()
+            }
+            if (loaded.s3Config.endpoint.isNotBlank()) {
+                loadS3BackupFileItems()
+            }
+        }
     }
 
     fun updateSettings(transform: (Settings) -> Settings) {
@@ -48,50 +83,153 @@ class BackupVM(
 
     fun loadBackupFileItems() {
         viewModelScope.launch {
+            webDavBackupItems.value = UiState.Loading
             runCatching {
-                webDavBackupItems.emit(UiState.Loading)
-                webDavBackupItems.emit(
-                    value = UiState.Success(
-                        data = webDavSync.listBackupFiles(
-                            config = settings.value.webDavConfig
-                        ).sortedByDescending { it.lastModified }
-                    )
-                )
-            }.onFailure {
-                webDavBackupItems.emit(UiState.Error(it))
+                val currentSettings = settingsStore.awaitLoaded()
+                webDavSync.listBackupFiles(
+                    config = currentSettings.webDavConfig
+                ).sortedByDescending { it.lastModified }
+            }.onSuccess { items ->
+                webDavBackupItems.value = UiState.Success(items)
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                webDavBackupItems.value = UiState.Error(error)
             }
         }
     }
 
     suspend fun testWebDav() {
-        webDavSync.testConnection(settings.value.webDavConfig)
+        val currentSettings = settingsStore.awaitLoaded()
+        webDavSync.testConnection(currentSettings.webDavConfig)
+    }
+
+    fun testWebDavConnection(onResult: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            try {
+                testWebDav()
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "testWebDavConnection failed", e)
+                onResult(Result.failure(e))
+            }
+        }
     }
 
     suspend fun backup() {
-        webDavSync.backup(settings.value.webDavConfig)
+        val currentSettings = settingsStore.awaitLoaded()
+        webDavSync.backup(currentSettings.webDavConfig)
         recordBackupTime()
     }
 
+    fun performWebDavBackup(onResult: (Result<Unit>) -> Unit) {
+        if (_isWebDavBackingUp.value) return
+        _isWebDavBackingUp.value = true
+        viewModelScope.launch {
+            try {
+                backup()
+                loadBackupFileItems()
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "performWebDavBackup failed", e)
+                onResult(Result.failure(e))
+            } finally {
+                _isWebDavBackingUp.value = false
+            }
+        }
+    }
+
     suspend fun restore(item: WebDavBackupItem) {
-        webDavSync.restore(config = settings.value.webDavConfig, item = item)
+        val currentSettings = settingsStore.awaitLoaded()
+        webDavSync.restore(config = currentSettings.webDavConfig, item = item)
+    }
+
+    fun performWebDavRestore(item: WebDavBackupItem, onResult: (Result<Unit>) -> Unit) {
+        if (_webDavRestoringItemId.value != null) return
+        _webDavRestoringItemId.value = item.href
+        viewModelScope.launch {
+            try {
+                restore(item)
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "performWebDavRestore failed", e)
+                onResult(Result.failure(e))
+            } finally {
+                _webDavRestoringItemId.value = null
+            }
+        }
     }
 
     suspend fun deleteWebDavBackupFile(item: WebDavBackupItem) {
-        webDavSync.deleteBackupFile(settings.value.webDavConfig, item)
+        val currentSettings = settingsStore.awaitLoaded()
+        webDavSync.deleteBackupFile(currentSettings.webDavConfig, item)
+    }
+
+    fun performWebDavDelete(item: WebDavBackupItem, onResult: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            try {
+                deleteWebDavBackupFile(item)
+                loadBackupFileItems()
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "performWebDavDelete failed", e)
+                onResult(Result.failure(e))
+            }
+        }
     }
 
     suspend fun exportToFile(): File {
+        val currentSettings = settingsStore.awaitLoaded()
         val file = webDavSync.prepareBackupFile(
-            settings.value.webDavConfig.copy(items = WebDavConfig.BackupItem.entries)
+            currentSettings.webDavConfig.copy(items = WebDavConfig.BackupItem.entries)
         )
         recordBackupTime()
         return file
     }
 
+    fun exportToUri(context: Context, targetUri: Uri, onResult: (Result<Unit>) -> Unit) {
+        if (_isExporting.value) return
+        _isExporting.value = true
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            var exportFile: File? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    val file = exportToFile()
+                    exportFile = file
+                    val outputStream = appContext.contentResolver.openOutputStream(targetUri)
+                        ?: throw IOException("Unable to open output stream")
+                    outputStream.use { out ->
+                        FileInputStream(file).use { input ->
+                            input.copyTo(out)
+                        }
+                    }
+                }
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "exportToUri failed", e)
+                onResult(Result.failure(e))
+            } finally {
+                exportFile?.delete()
+                _isExporting.value = false
+            }
+        }
+    }
+
     suspend fun restoreFromLocalFile(file: File) {
+        val currentSettings = settingsStore.awaitLoaded()
         webDavSync.restoreFromLocalFile(
             file,
-            settings.value.webDavConfig.copy(items = WebDavConfig.BackupItem.entries),
+            currentSettings.webDavConfig.copy(items = WebDavConfig.BackupItem.entries),
         )
     }
 
@@ -141,50 +279,172 @@ class BackupVM(
     }
 
     fun restoreFromCherryStudio(file: File) {
-        val importProviders = CherryStudioProviderImporter.importProviders(file)
+        val importProviders = parseCherryStudioProviders(file)
+        updateSettings { latest -> latest.copy(providers = importProviders + latest.providers) }
+    }
 
-        if (importProviders.isEmpty()) {
-            throw IllegalArgumentException("No importable providers found in Cherry Studio backup")
+    private suspend fun restoreFromCherryStudioSuspend(file: File) {
+        val importProviders = parseCherryStudioProviders(file)
+        settingsStore.update { latest -> latest.copy(providers = importProviders + latest.providers) }
+    }
+
+    private fun parseCherryStudioProviders(file: File) =
+        CherryStudioProviderImporter.importProviders(file).also { importProviders ->
+            if (importProviders.isEmpty()) {
+                throw IllegalArgumentException("No importable providers found in Cherry Studio backup")
+            }
+            Log.i(TAG, "restoreFromCherryStudio: import ${importProviders.size} providers: $importProviders")
         }
 
-        Log.i(TAG, "restoreFromCherryStudio: import ${importProviders.size} providers: $importProviders")
-
-        updateSettings { latest -> latest.copy(providers = importProviders + latest.providers) }
+    fun importFromUri(
+        context: Context,
+        sourceUri: Uri,
+        type: LocalImportType,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        if (_restoringImportType.value != null) return
+        _restoringImportType.value = type
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            var tempFile: File? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    val (prefix, ext) = when (type) {
+                        LocalImportType.LOCAL -> "temp_restore_" to ".zip"
+                        LocalImportType.CHATBOX -> "temp_chatbox_" to ".json"
+                        LocalImportType.CHERRY -> "temp_cherry_" to ".zip"
+                    }
+                    val file = File(appContext.cacheDir, "$prefix${System.currentTimeMillis()}$ext")
+                    tempFile = file
+                    val inputStream = appContext.contentResolver.openInputStream(sourceUri)
+                        ?: throw IOException("Unable to open input stream")
+                    inputStream.use { input ->
+                        FileOutputStream(file).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    when (type) {
+                        LocalImportType.LOCAL -> restoreFromLocalFile(file)
+                        LocalImportType.CHATBOX -> restoreFromChatBox(file)
+                        LocalImportType.CHERRY -> restoreFromCherryStudioSuspend(file)
+                    }
+                }
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "importFromUri($type) failed", e)
+                onResult(Result.failure(e))
+            } finally {
+                tempFile?.delete()
+                _restoringImportType.value = null
+            }
+        }
     }
 
     // S3 Backup methods
     fun loadS3BackupFileItems() {
         viewModelScope.launch {
+            s3BackupItems.value = UiState.Loading
             runCatching {
-                s3BackupItems.emit(UiState.Loading)
-                s3BackupItems.emit(
-                    value = UiState.Success(
-                        data = s3Sync.listBackupFiles(
-                            config = settings.value.s3Config
-                        )
-                    )
+                val currentSettings = settingsStore.awaitLoaded()
+                s3Sync.listBackupFiles(
+                    config = currentSettings.s3Config
                 )
-            }.onFailure {
-                s3BackupItems.emit(UiState.Error(it))
+            }.onSuccess { items ->
+                s3BackupItems.value = UiState.Success(items)
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                s3BackupItems.value = UiState.Error(error)
             }
         }
     }
 
     suspend fun testS3() {
-        s3Sync.testS3(settings.value.s3Config)
+        val currentSettings = settingsStore.awaitLoaded()
+        s3Sync.testS3(currentSettings.s3Config)
+    }
+
+    fun testS3Connection(onResult: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            try {
+                testS3()
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "testS3Connection failed", e)
+                onResult(Result.failure(e))
+            }
+        }
     }
 
     suspend fun backupToS3() {
-        s3Sync.backupToS3(settings.value.s3Config)
+        val currentSettings = settingsStore.awaitLoaded()
+        s3Sync.backupToS3(currentSettings.s3Config)
         recordBackupTime()
     }
 
+    fun performS3Backup(onResult: (Result<Unit>) -> Unit) {
+        if (_isS3BackingUp.value) return
+        _isS3BackingUp.value = true
+        viewModelScope.launch {
+            try {
+                backupToS3()
+                loadS3BackupFileItems()
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "performS3Backup failed", e)
+                onResult(Result.failure(e))
+            } finally {
+                _isS3BackingUp.value = false
+            }
+        }
+    }
+
     suspend fun restoreFromS3(item: S3BackupItem) {
-        s3Sync.restoreFromS3(config = settings.value.s3Config, item = item)
+        val currentSettings = settingsStore.awaitLoaded()
+        s3Sync.restoreFromS3(config = currentSettings.s3Config, item = item)
+    }
+
+    fun performS3Restore(item: S3BackupItem, onResult: (Result<Unit>) -> Unit) {
+        if (_s3RestoringItemId.value != null) return
+        _s3RestoringItemId.value = item.key
+        viewModelScope.launch {
+            try {
+                restoreFromS3(item)
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "performS3Restore failed", e)
+                onResult(Result.failure(e))
+            } finally {
+                _s3RestoringItemId.value = null
+            }
+        }
     }
 
     suspend fun deleteS3BackupFile(item: S3BackupItem) {
-        s3Sync.deleteS3BackupFile(settings.value.s3Config, item)
+        val currentSettings = settingsStore.awaitLoaded()
+        s3Sync.deleteS3BackupFile(currentSettings.s3Config, item)
+    }
+
+    fun performS3Delete(item: S3BackupItem, onResult: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            try {
+                deleteS3BackupFile(item)
+                loadS3BackupFileItems()
+                onResult(Result.success(Unit))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "performS3Delete failed", e)
+                onResult(Result.failure(e))
+            }
+        }
     }
 
     private suspend fun recordBackupTime() {

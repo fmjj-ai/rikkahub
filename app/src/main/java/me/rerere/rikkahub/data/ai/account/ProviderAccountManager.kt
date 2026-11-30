@@ -218,6 +218,7 @@ class ProviderAccountManager(
     ): Boolean {
         var replaced = false
         settingsStore.update { old ->
+            replaced = false
             old.copy(
                 providers = old.providers.map { provider ->
                     if (provider.id == providerId && provider is ProviderSetting.Account &&

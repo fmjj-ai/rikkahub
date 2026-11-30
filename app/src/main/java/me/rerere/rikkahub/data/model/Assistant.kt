@@ -95,14 +95,21 @@ data class AssistantRegex(
 
 // 流式输出时每个chunk都会调用replaceRegexes，正则必须缓存编译结果，
 // 否则长回复期间会重复编译上万次；编译失败也缓存，避免反复构造异常
-private val regexCache = SimpleCache.builder<String, Result<Regex>>()
+private data class RegexCacheKey(
+    val pattern: String,
+    val ignoreCase: Boolean = false,
+)
+
+private val regexCache = SimpleCache.builder<RegexCacheKey, Result<Regex>>()
     .expireAfterWrite(10, TimeUnit.MINUTES)
     .build()
 
-private fun compileRegexCached(pattern: String): Regex? {
-    regexCache.getIfPresent(pattern)?.let { return it.getOrNull() }
-    val result = runCatching { Regex(pattern) }.onFailure { it.printStackTrace() }
-    regexCache.put(pattern, result)
+private fun compileRegexCached(pattern: String, ignoreCase: Boolean = false): Regex? {
+    val key = RegexCacheKey(pattern, ignoreCase)
+    regexCache.getIfPresent(key)?.let { return it.getOrNull() }
+    val options = if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
+    val result = runCatching { Regex(pattern, options) }.onFailure { it.printStackTrace() }
+    regexCache.put(key, result)
     return result.getOrNull()
 }
 
@@ -233,12 +240,7 @@ fun PromptInjection.RegexInjection.isTriggered(context: String): Boolean {
 
     return keywords.any { keyword ->
         if (useRegex) {
-            try {
-                val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
-                Regex(keyword, options).containsMatchIn(context)
-            } catch (e: Exception) {
-                false
-            }
+            compileRegexCached(keyword, ignoreCase = !caseSensitive)?.containsMatchIn(context) == true
         } else {
             if (caseSensitive) {
                 context.contains(keyword)

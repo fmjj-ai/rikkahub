@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
@@ -79,7 +80,6 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.AssistantRegex
-import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -366,6 +366,7 @@ private fun AssistantPromptContent(
                             )
                         )
                     }.getOrElse {
+                        if (it is CancellationException) throw it
                         UiState.Error(it)
                     }
                 }
@@ -410,58 +411,60 @@ private fun AssistantPromptContent(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.padding(16.dp)
             ) {
-                assistant.presetMessages.fastForEachIndexed { index, presetMessage ->
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                assistant.presetMessages.fastForEach { presetMessage ->
+                    key(presetMessage.id) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Select(
-                                options = listOf(MessageRole.USER, MessageRole.ASSISTANT),
-                                selectedOption = presetMessage.role,
-                                onOptionSelected = { role ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Select(
+                                    options = listOf(MessageRole.USER, MessageRole.ASSISTANT),
+                                    selectedOption = presetMessage.role,
+                                    onOptionSelected = { role ->
+                                        onUpdate { currentAssistant -> currentAssistant.copy(
+                                                presetMessages = currentAssistant.presetMessages.map { msg ->
+                                                    if (msg.id == presetMessage.id) {
+                                                        msg.copy(role = role)
+                                                    } else {
+                                                        msg
+                                                    }
+                                                }
+                                            ) }
+                                    },
+                                    modifier = Modifier.width(160.dp)
+                                )
+                                Spacer(modifier = Modifier.weight(1f))
+                                IconButton(
+                                    onClick = {
+                                        onUpdate { currentAssistant -> currentAssistant.copy(
+                                                presetMessages = currentAssistant.presetMessages.filterNot { it.id == presetMessage.id }
+                                            ) }
+                                    }
+                                ) {
+                                    Icon(HugeIcons.Cancel01, null)
+                                }
+                            }
+                            OutlinedTextField(
+                                value = presetMessage.toText(),
+                                onValueChange = { text ->
                                     onUpdate { currentAssistant -> currentAssistant.copy(
                                             presetMessages = currentAssistant.presetMessages.map { msg ->
-                                if (msg.id == presetMessage.id) {
-                                                    msg.copy(role = role)
+                                                if (msg.id == presetMessage.id) {
+                                                    msg.copy(parts = listOf(UIMessagePart.Text(text)))
                                                 } else {
                                                     msg
                                                 }
                                             }
                                         ) }
                                 },
-                                modifier = Modifier.width(160.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                maxLines = 6
                             )
-                            Spacer(modifier = Modifier.weight(1f))
-                            IconButton(
-                                onClick = {
-                                    onUpdate { currentAssistant -> currentAssistant.copy(
-                                            presetMessages = currentAssistant.presetMessages.filterNot { it.id == presetMessage.id }
-                                        ) }
-                                }
-                            ) {
-                                Icon(HugeIcons.Cancel01, null)
-                            }
                         }
-                        OutlinedTextField(
-                            value = presetMessage.toText(),
-                            onValueChange = { text ->
-                                onUpdate { currentAssistant -> currentAssistant.copy(
-                                        presetMessages = currentAssistant.presetMessages.map { msg ->
-                                if (msg.id == presetMessage.id) {
-                                                msg.copy(parts = listOf(UIMessagePart.Text(text)))
-                                            } else {
-                                                msg
-                                            }
-                                        }
-                                    ) }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            maxLines = 6
-                        )
                     }
                 }
                 Button(
@@ -497,12 +500,14 @@ private fun AssistantPromptContent(
                 modifier = Modifier.padding(horizontal = 8.dp)
             ) {
                 assistant.regexes.fastForEachIndexed { index, regex ->
-                    AssistantRegexCard(
-                        regex = regex,
-                        onUpdate = onUpdate,
-                        assistant = assistant,
-                        index = index
-                    )
+                    key(regex.id) {
+                        AssistantRegexCard(
+                            regex = regex,
+                            onUpdate = onUpdate,
+                            assistant = assistant,
+                            index = index
+                        )
+                    }
                 }
                 Button(
                     onClick = {
@@ -599,8 +604,8 @@ private fun AssistantRegexCard(
                     onValueChange = { findRegex ->
                         onUpdate { currentAssistant -> currentAssistant.copy(
                                 regexes = currentAssistant.regexes.map { reg ->
-                                if (reg.id == regex.id) {
-                                        reg.copy(findRegex = findRegex.trim())
+                                    if (reg.id == regex.id) {
+                                        reg.copy(findRegex = findRegex)
                                     } else {
                                         reg
                                     }

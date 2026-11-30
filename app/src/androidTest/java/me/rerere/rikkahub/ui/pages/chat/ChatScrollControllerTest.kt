@@ -80,12 +80,14 @@ class ChatScrollControllerTest {
         compose.runOnIdle {
             assertFalse(list.canScrollForward)
             assertTrue(intent.following)
+            assertTrue(controller.shouldObserveLayout)
             anchor = controller.currentAnchor()
             generating.value = false
             lastHeight.intValue = 550
         }
         compose.waitForIdle()
         compose.runOnIdle {
+            assertFalse(controller.shouldObserveLayout)
             assertTrue(list.canScrollForward)
             assertEquals(anchor, controller.currentAnchor())
             lastHeight.intValue = 850

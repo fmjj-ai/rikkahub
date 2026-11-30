@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.components.message
 
 import android.content.Intent
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -34,11 +35,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.dokar.sonner.ToastType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.FileImport
@@ -46,10 +50,14 @@ import me.rerere.hugeicons.stroke.Share08
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.workspace.WorkspaceStorageArea
 import org.koin.compose.koinInject
 import java.io.File
+import java.io.IOException
 
+private const val TAG = "ChatMessageEditedFiles"
 private const val DEFAULT_VISIBLE_COUNT = 3
 private val WORKSPACE_FILE_TOOL_NAMES = setOf("workspace_write_file", "workspace_edit_file")
 
@@ -64,13 +72,14 @@ internal fun EditedFilesList(
         parts.filterIsInstance<UIMessagePart.Tool>()
             .filter { it.toolName in WORKSPACE_FILE_TOOL_NAMES && it.isExecuted }
             .mapNotNull { tool ->
-                tool.inputAsJson().jsonObject["path"]?.jsonPrimitive?.contentOrNull
+                tool.inputAsJson().jsonObjectOrNull?.get("path")?.jsonPrimitiveOrNull?.contentOrNull
             }
             .distinct()
     }
     if (editedFiles.isEmpty()) return
 
     val context = LocalContext.current
+    val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val workspaceRepository: WorkspaceRepository = koinInject()
 
@@ -84,12 +93,23 @@ internal fun EditedFilesList(
     ) { uri ->
         val path = selectedPath.also { selectedPath = null } ?: return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult
-        val outputStream = context.contentResolver.openOutputStream(uri) ?: return@rememberLauncherForActivityResult
-        scope.launch {
-            runCatching {
+        scope.launch(Dispatchers.IO) {
+            try {
                 val (area, relativePath) = resolveWorkspacePath(path)
+                val outputStream = context.contentResolver.openOutputStream(uri)
+                    ?: throw IOException("Failed to open output stream for $uri")
                 outputStream.use { output ->
                     workspaceRepository.exportFile(workspaceId, area, relativePath, output)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to export workspace file: $path", e)
+                withContext(Dispatchers.Main) {
+                    toaster.show(
+                        e.message ?: context.getString(R.string.error_title_operation),
+                        type = ToastType.Error,
+                    )
                 }
             }
         }
@@ -192,8 +212,8 @@ internal fun EditedFilesList(
                     onClick = {
                         val p = selectedPath ?: return@Card
                         selectedPath = null
-                        scope.launch {
-                            runCatching {
+                        scope.launch(Dispatchers.IO) {
+                            try {
                                 val (area, relativePath) = resolveWorkspacePath(p)
                                 val dir = File(context.cacheDir, "workspace_share").apply { mkdirs() }
                                 val file = File(dir, p.substringAfterLast('/'))
@@ -210,7 +230,19 @@ internal fun EditedFilesList(
                                     putExtra(Intent.EXTRA_STREAM, uri)
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
-                                context.startActivity(Intent.createChooser(intent, null))
+                                withContext(Dispatchers.Main) {
+                                    context.startActivity(Intent.createChooser(intent, null))
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Failed to share workspace file: $p", e)
+                                withContext(Dispatchers.Main) {
+                                    toaster.show(
+                                        e.message ?: context.getString(R.string.error_title_operation),
+                                        type = ToastType.Error,
+                                    )
+                                }
                             }
                         }
                     },

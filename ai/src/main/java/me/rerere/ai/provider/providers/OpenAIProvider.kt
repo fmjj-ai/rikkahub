@@ -34,12 +34,12 @@ import me.rerere.ai.ui.MessageChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.util.KeyRoulette
 import me.rerere.ai.util.configureReferHeaders
+import me.rerere.ai.util.extractSseFailure
 import me.rerere.ai.util.json
 import me.rerere.ai.util.mergeCustomBody
-import me.rerere.ai.util.parseErrorDetail
-import me.rerere.ai.util.stringSafe
 import me.rerere.ai.util.toHeaders
 import me.rerere.common.http.await
+import me.rerere.common.http.awaitText
 import me.rerere.common.http.getByKey
 import okhttp3.MultipartBody
 import okhttp3.MediaType.Companion.toMediaType
@@ -79,13 +79,12 @@ class OpenAIProvider(
                 .get()
                 .build()
 
-            val response = client.newCall(request).await()
+            val response = client.newCall(request).awaitText()
             if (!response.isSuccessful) {
-                error("Failed to get models: ${response.code} ${response.body?.string()}")
+                error("Failed to get models: ${response.code} ${response.body}")
             }
 
-            val bodyStr = response.body?.string() ?: ""
-            val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+            val bodyJson = json.parseToJsonElement(response.body).jsonObject
             val data = bodyJson["data"]?.jsonArray ?: return@withContext emptyList()
 
             data.mapNotNull { modelJson ->
@@ -111,17 +110,16 @@ class OpenAIProvider(
             .addHeader("Authorization", "Bearer $key")
             .get()
             .build()
-        val response = client.newCall(request).await()
+        val response = client.newCall(request).awaitText()
         if (!response.isSuccessful) {
-            error("Failed to get balance: ${response.code} ${response.body?.string()}")
+            error("Failed to get balance: ${response.code} ${response.body}")
         }
 
-        val bodyStr = response.body.string()
-        val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+        val bodyJson = json.parseToJsonElement(response.body).jsonObject
         val value = bodyJson.getByKey(providerSetting.balanceOption.resultPath)
         val digitalValue = value.toFloatOrNull()
-        if(digitalValue != null) {
-            "%.2f".format(digitalValue)
+        if (digitalValue != null) {
+            java.lang.String.format(java.util.Locale.ROOT, "%.2f", digitalValue)
         } else {
             value
         }
@@ -192,13 +190,12 @@ class OpenAIProvider(
             .post(requestBody.toRequestBody("application/json".toMediaType()))
             .build()
 
-        val response = client.newCall(request).await()
+        val response = client.newCall(request).awaitText()
         if (!response.isSuccessful) {
-            error("Failed to generate embedding: ${response.code} ${response.body?.string()}")
+            error("Failed to generate embedding: ${response.code} ${response.body}")
         }
 
-        val bodyStr = response.body?.string() ?: ""
-        val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+        val bodyJson = json.parseToJsonElement(response.body).jsonObject
         val data = bodyJson["data"]?.jsonArray ?: error("No data in response")
         val model = bodyJson["model"]?.jsonPrimitive?.contentOrNull ?: params.model.modelId
 
@@ -253,11 +250,11 @@ class OpenAIProvider(
             .build()
 
         val items = withContext(Dispatchers.IO) {
-            val response = client.newCall(request).await()
+            val response = client.newCall(request).awaitText()
             if (!response.isSuccessful) {
-                error("Failed to generate image: ${response.code} ${response.body?.string()}")
+                error("Failed to generate image: ${response.code} ${response.body}")
             }
-            parseImageResponse(response.body.string())
+            parseImageResponse(response.body)
         }
 
         items.forEach { emit(it) }
@@ -292,8 +289,6 @@ class OpenAIProvider(
             .configureReferHeaders(providerSetting.baseUrl)
             .build()
 
-        Log.i(TAG, "streamImageGeneration: ${json.encodeToString(streamBody)}")
-
         val listener = object : EventSourceListener() {
             override fun onEvent(
                 eventSource: EventSource,
@@ -313,14 +308,7 @@ class OpenAIProvider(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                val bodyRaw = response?.body?.stringSafe()
-                val exception = if (!bodyRaw.isNullOrBlank()) {
-                    runCatching { json.parseToJsonElement(bodyRaw).parseErrorDetail() }
-                        .getOrElse { t ?: IllegalStateException("Image generation stream failed: ${response?.code}") }
-                } else {
-                    t ?: IllegalStateException("Image generation stream failed: ${response?.code}")
-                }
-                close(exception)
+                close(extractSseFailure(t, response, "Image generation stream failed"))
             }
 
             override fun onClosed(eventSource: EventSource) {
@@ -409,11 +397,11 @@ class OpenAIProvider(
             .build()
 
         val items = withContext(Dispatchers.IO) {
-            val response = client.newCall(request).await()
+            val response = client.newCall(request).awaitText()
             if (!response.isSuccessful) {
-                error("Failed to edit image: ${response.code} ${response.body?.string()}")
+                error("Failed to edit image: ${response.code} ${response.body}")
             }
-            parseImageResponse(response.body.string())
+            parseImageResponse(response.body)
         }
 
         items.forEach { emit(it) }
@@ -447,19 +435,18 @@ class OpenAIProvider(
             .get()
             .build()
 
-        val response = client.newCall(request).await()
-        if (!response.isSuccessful) {
-            error("Failed to download generated image: ${response.code} ${response.body.string()}")
+        return client.newCall(request).await().use { response ->
+            if (!response.isSuccessful) {
+                error("Failed to download generated image: ${response.code} ${response.body.string()}")
+            }
+            val body = response.body
+            val mimeType = body.contentType()?.toString() ?: "image/png"
+            val base64 = Base64.encode(body.bytes())
+            ImageGenerationItem(
+                data = base64,
+                mimeType = mimeType
+            )
         }
-
-        val body = response.body
-        val mimeType = body.contentType()?.toString() ?: "image/png"
-        val base64 = Base64.encode(body.bytes())
-
-        return ImageGenerationItem(
-            data = base64,
-            mimeType = mimeType
-        )
     }
 
     private fun File.imageMediaType(): String = when (extension.lowercase()) {

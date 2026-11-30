@@ -48,7 +48,6 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.data.visualization.VizMessageEvent
 import me.rerere.rikkahub.data.visualization.VizFenceScanner
-import me.rerere.rikkahub.data.visualization.diagnosticReport
 
 /**
  * 全屏查看器放在 ChatPage 的稳定宿主中。来源卡片可被 LazyColumn 回收，
@@ -77,7 +76,6 @@ internal fun VisualizationViewerHost(
     var showSource by remember(sessionKey) { mutableStateOf(false) }
     var menu by remember(sessionKey) { mutableStateOf(false) }
     var sending by remember(sessionKey) { mutableStateOf(false) }
-    var diagnosticsBusy by remember(sessionKey) { mutableStateOf(false) }
     var sendError by remember(sessionKey) { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -87,6 +85,7 @@ internal fun VisualizationViewerHost(
     val latestSource by rememberUpdatedState(source?.text)
     val latestLoading by rememberUpdatedState(loading)
     var fence by remember(sessionKey) { mutableStateOf(active.fence) }
+    val diagnosticRunner = rememberVizDiagnosticRunner(store, sessionKey, active.messageIdentity, fence.code)
 
     DisposableEffect(sessionKey) {
         store.pin(sessionKey)
@@ -135,32 +134,6 @@ internal fun VisualizationViewerHost(
 
     val session = result?.session
     val hasDiagnostics = (result?.diagnosticCount ?: 0) > 0 || result?.error != null
-    fun copyDiagnostics() {
-        if (diagnosticsBusy) return
-        diagnosticsBusy = true
-        scope.launch {
-            try {
-                store.diagnosticSnapshot(sessionKey, active.messageIdentity, fence.code)?.let {
-                    diagnosticReport(it.items, it.count, it.fallbackError)?.let(onDiagnosticCopy)
-                }
-            } finally {
-                diagnosticsBusy = false
-            }
-        }
-    }
-    fun fillDiagnostics() {
-        if (diagnosticsBusy) return
-        diagnosticsBusy = true
-        scope.launch {
-            try {
-                store.diagnosticSnapshot(sessionKey, active.messageIdentity, fence.code)?.let {
-                    diagnosticReport(it.items, it.count, it.fallbackError)?.let(onDiagnosticFill)
-                }
-            } finally {
-                diagnosticsBusy = false
-            }
-        }
-    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -224,11 +197,11 @@ internal fun VisualizationViewerHost(
                             if (hasDiagnostics) {
                                 DropdownMenuItem(text = { Text("复制诊断") }, onClick = {
                                     menu = false
-                                    copyDiagnostics()
+                                    diagnosticRunner.run(onDiagnosticCopy)
                                 })
                                 DropdownMenuItem(text = { Text("填入输入框") }, onClick = {
                                     menu = false
-                                    fillDiagnostics()
+                                    diagnosticRunner.run(onDiagnosticFill)
                                 })
                             }
                         }
@@ -248,10 +221,10 @@ internal fun VisualizationViewerHost(
                 }
                 if (hasDiagnostics) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { copyDiagnostics() }, enabled = !diagnosticsBusy) {
+                        TextButton(onClick = { diagnosticRunner.run(onDiagnosticCopy) }, enabled = !diagnosticRunner.busy) {
                             Text("复制诊断")
                         }
-                        TextButton(onClick = { fillDiagnostics() }, enabled = !diagnosticsBusy) {
+                        TextButton(onClick = { diagnosticRunner.run(onDiagnosticFill) }, enabled = !diagnosticRunner.busy) {
                             Text("填入输入框")
                         }
                     }

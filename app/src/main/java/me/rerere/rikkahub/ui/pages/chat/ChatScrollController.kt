@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.first
 
 /** 与会话一起保存的意图；旋转和返回页面不重新执行首次落底。 */
 @Stable
@@ -32,7 +31,13 @@ internal class ChatScrollIntent(initialized: Boolean = false, following: Boolean
     }
 }
 
-/** 定位以真实列表 key 为准；只有用户拖动或显式浏览操作才退出尾部跟随。 */
+/**
+ * 轻量级聊天列表滚动协调器：
+ * - 程序定位统一使用非阻塞 [LazyListState.requestScrollToItem]，不抢占 Scrollable 互斥锁、不打断惯性滑动，
+ *   也不翻转 `isScrollInProgress`；
+ * - 闲置阅读态关闭布局快照监听（[shouldObserveLayout] 为 false），用户上下滑动时零对象分配、零协程唤醒；
+ * - 生成结束后立即撤销本轮自动跟随，不追加任何回底定位命令。
+ */
 @Stable
 internal class ChatScrollController(
     val state: LazyListState,
@@ -43,40 +48,49 @@ internal class ChatScrollController(
 
     private var itemKeys: List<String?> = emptyList()
     private var messageCount = 0
-    private var pendingTail = false
+    private var pendingTail by mutableStateOf(false)
     private var tailFromSend = false
-    private var generating = false
+    private var generating by mutableStateOf(false)
     private var requestVersion = 0L
     private var userMovedTowardTail = false
     private var userReachedTail = false
     private var userFling = false
     private var pendingTailMinMessages = 0
-    private var pendingNode: String? = null
+    private var pendingNode by mutableStateOf<String?>(null)
     private var pendingNodeOffset = 0
-    private var autoScrollEnabled = true
-    private var viewerOpen = false
+    private var autoScrollEnabled by mutableStateOf(true)
+    private var viewerOpen by mutableStateOf(false)
     private var resumeAfterViewer: Anchor? = null
     private var viewerKeys: List<String?> = emptyList()
     private var syncJob: Job? = null
-    private var settleJob: Job? = null
+
+    val shouldObserveLayout: Boolean
+        get() = !viewerOpen && (pendingNode != null || pendingTail || canFollow())
+
     private val listenerJob = scope.launch {
-        state.interactionSource.interactions.collect { interaction ->
-            // isScrollInProgress 也包含程序定位，不能据此判定用户上翻。
-            if (interaction is DragInteraction.Start) onBrowse()
-            if (interaction is DragInteraction.Stop) awaitUserScrollEnd()
-            if (interaction is DragInteraction.Cancel) onBrowse()
+        launch {
+            state.interactionSource.interactions.collect { interaction ->
+                if (interaction is DragInteraction.Start || interaction is DragInteraction.Cancel) {
+                    onBrowse()
+                }
+            }
+        }
+        launch {
+            snapshotFlow { state.isScrollInProgress }.collect { inProgress ->
+                if (!inProgress) onUserScrollFinished()
+            }
         }
     }
 
-    /** 只观察真实输入，不把程序定位、键盘避让和布局变化当成用户回底。 */
+    /** 只记录真实输入方向与触底证据，不消费滚动量，也不在每帧启动协程。 */
     val nestedScrollConnection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
             if (source == NestedScrollSource.UserInput && available.y != 0f) {
-                // 同一手势到达尾部后的越界位移不能抹掉真实到达证据；反向浏览则立即清除。
-                val reached = userMovedTowardTail && userReachedTail && available.y < 0f
-                onBrowse(towardTail = available.y < 0f)
+                val towardTail = available.y < 0f
+                val alreadyAtTail = towardTail && isAtTailBoundary()
+                val reached = (userMovedTowardTail && userReachedTail && towardTail) || alreadyAtTail
+                onBrowse(towardTail = towardTail)
                 userReachedTail = reached
-                awaitUserScrollEnd()
             }
             return Offset.Zero
         }
@@ -84,9 +98,7 @@ internal class ChatScrollController(
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
             if ((source == NestedScrollSource.UserInput || userFling) && consumed.y != 0f) {
                 userMovedTowardTail = consumed.y < 0f
-                userReachedTail = userMovedTowardTail && !state.canScrollForward &&
-                    state.layoutInfo.visibleItemsInfo.any { it.key == ScrollTailKey }
-                awaitUserScrollEnd()
+                userReachedTail = userMovedTowardTail && isAtTailBoundary()
             }
             return Offset.Zero
         }
@@ -98,26 +110,18 @@ internal class ChatScrollController(
 
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
             userFling = false
-            awaitUserScrollEnd()
+            onUserScrollFinished()
             return Velocity.Zero
         }
     }
 
-    private fun awaitUserScrollEnd() {
-        settleJob?.cancel()
-        settleJob = scope.launch {
-            withFrameNanos { }
-            snapshotFlow { state.isScrollInProgress }.first { !it }
-            onUserScrollFinished()
-        }
-    }
+    private fun isAtTailBoundary(): Boolean =
+        !state.canScrollForward && state.layoutInfo.visibleItemsInfo.any { it.key == ScrollTailKey }
 
     private fun cancelRequest() {
         requestVersion++
         syncJob?.cancel()
         syncJob = null
-        settleJob?.cancel()
-        settleJob = null
     }
 
     fun onSend(minMessages: Int = messageCount + 1) {
@@ -179,9 +183,7 @@ internal class ChatScrollController(
 
     fun onUserScrollFinished(explicitUserScroll: Boolean = false) {
         if (state.isScrollInProgress || userFling) return
-        if (userMovedTowardTail && (userReachedTail || explicitUserScroll) && !viewerOpen && !state.canScrollForward &&
-            state.layoutInfo.visibleItemsInfo.any { it.key == ScrollTailKey }
-        ) {
+        if (userMovedTowardTail && (userReachedTail || explicitUserScroll) && !viewerOpen && isAtTailBoundary()) {
             intent.following = autoScrollEnabled
         }
         userMovedTowardTail = false
@@ -198,7 +200,6 @@ internal class ChatScrollController(
         } else {
             val anchor = resumeAfterViewer
             if (!intent.following && anchor != null) {
-                // 来源删除时选择原列表中最近的仍存活节点，避免跳回整段会话开头。
                 pendingNode = anchor.key.takeIf { it in itemKeys } ?: viewerKeys.withIndex()
                     .filter { it.value != null && it.value in itemKeys }
                     .minByOrNull { kotlin.math.abs(it.index - anchor.index) }?.value
@@ -216,13 +217,20 @@ internal class ChatScrollController(
         onLayoutChanged()
     }
 
-    /** 列表结构、生成资格和设置一次发布，避免先看到新布局却仍使用上一轮生成资格。 */
+    /** 列表结构、生成资格和设置一次发布；无实质变化时不重复排队帧回调。 */
     fun onState(keys: List<String?>, messageCount: Int, generating: Boolean, autoScroll: Boolean) {
+        val structureChanged = itemKeys != keys || this.messageCount != messageCount
+        val autoScrollChanged = autoScrollEnabled != autoScroll
+        val generationChanged = this.generating != generating
         itemKeys = keys
         this.messageCount = messageCount
         autoScrollEnabled = autoScroll
         if (!autoScroll) intent.following = false
-        onGeneration(generating)
+        if (generationChanged) {
+            onGeneration(generating)
+        } else if (structureChanged || autoScrollChanged) {
+            onLayoutChanged()
+        }
     }
 
     fun onSection(keys: List<String?>, messageCount: Int) {
@@ -233,7 +241,7 @@ internal class ChatScrollController(
 
     private fun canFollow() = generating && autoScrollEnabled && intent.following && !viewerOpen
 
-    /** 布局不是授权。结束后只允许尚未完成的显式定位，不再排队跟随。 */
+    /** 结束后只允许尚未完成的显式定位，不再排队跟随。 */
     fun onLayoutChanged() {
         if (viewerOpen || syncJob?.isActive == true || state.isScrollInProgress) return
         if (pendingNode == null && !pendingTail && !canFollow()) return
@@ -244,7 +252,6 @@ internal class ChatScrollController(
             val node = pendingNode
             if (node != null) {
                 if (scrollToKey(node, pendingNodeOffset)) pendingNode = null
-                // 路由指定的节点尚未发布时保持待定位，不能以生成状态推断加载完成。
             } else if (pendingTail) {
                 if (messageCount >= pendingTailMinMessages && scrollToKey(ScrollTailKey)) {
                     pendingTail = false
@@ -255,11 +262,10 @@ internal class ChatScrollController(
         }
     }
 
-    private suspend fun scrollToKey(key: String, offset: Int = 0): Boolean {
+    private fun scrollToKey(key: String, offset: Int = 0): Boolean {
         val index = itemKeys.indexOf(key)
         if (index < 0 || index >= state.layoutInfo.totalItemsCount) return false
-        // 真实末项以正常 offset 定位会由 LazyColumn 自动夹到尾端，包含尾部 padding。
-        state.scrollToItem(index, offset)
+        state.requestScrollToItem(index, offset)
         return true
     }
 

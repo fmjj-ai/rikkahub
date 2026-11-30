@@ -59,7 +59,7 @@ fun RikkahubTheme(
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        else -> {
+        else -> remember(settings.themeId, settings.customThemes, darkTheme) {
             val theme = findThemeById(settings.themeId, settings.customThemes)
                 ?: findPresetTheme(settings.themeId)
             theme.getColorScheme(dark = darkTheme)

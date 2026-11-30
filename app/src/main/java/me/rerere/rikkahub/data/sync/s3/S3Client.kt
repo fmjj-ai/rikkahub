@@ -15,6 +15,7 @@ import io.ktor.http.isSuccess
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import io.ktor.utils.io.readAvailable
 import io.ktor.util.cio.readChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
@@ -26,6 +27,14 @@ import java.time.Instant
 
 private const val TAG = "S3Client"
 
+private inline fun <T> runSuspendCatching(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (t: Throwable) {
+    Result.failure(t)
+}
+
 class S3Client(
     private val config: S3Config,
     private val httpClient: HttpClient,
@@ -35,7 +44,7 @@ class S3Client(
         data: ByteArray,
         contentType: String = "application/octet-stream",
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val path = "/${key.trimStart('/')}"
             val signed = AwsSignatureV4.sign(
                 config = config,
@@ -69,7 +78,7 @@ class S3Client(
         file: File,
         contentType: String = "application/octet-stream",
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val path = "/${key.trimStart('/')}"
             val fileSha256 = file.sha256Hex()
             val signed = AwsSignatureV4.sign(
@@ -102,7 +111,7 @@ class S3Client(
     }
 
     suspend fun getObject(key: String): Result<ByteArray> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val path = "/${key.trimStart('/')}"
             val signed = AwsSignatureV4.sign(
                 config = config,
@@ -129,7 +138,7 @@ class S3Client(
     }
 
     suspend fun getObjectStream(key: String): Result<InputStream> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val path = "/${key.trimStart('/')}"
             val signed = AwsSignatureV4.sign(
                 config = config,
@@ -155,7 +164,7 @@ class S3Client(
     }
 
     suspend fun downloadObjectToFile(key: String, targetFile: File): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val path = "/${key.trimStart('/')}"
             val signed = AwsSignatureV4.sign(
                 config = config,
@@ -189,7 +198,7 @@ class S3Client(
     }
 
     suspend fun deleteObject(key: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val path = "/${key.trimStart('/')}"
             val signed = AwsSignatureV4.sign(
                 config = config,
@@ -216,7 +225,7 @@ class S3Client(
     }
 
     suspend fun headObject(key: String): Result<S3ObjectMetadata> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val path = "/${key.trimStart('/')}"
             val signed = AwsSignatureV4.sign(
                 config = config,
@@ -251,7 +260,7 @@ class S3Client(
         maxKeys: Int = 1000,
         continuationToken: String? = null,
     ): Result<S3ListResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val queryParams = mutableMapOf(
                 "list-type" to "2",
                 "max-keys" to maxKeys.toString(),
@@ -368,7 +377,7 @@ class S3Client(
                                     "Size" -> currentSize = text.toLongOrNull() ?: 0
                                     "ETag" -> currentEtag = text.trim('"')
                                     "LastModified" -> currentLastModified =
-                                        runCatching { Instant.parse(text) }.getOrNull()
+                                        runSuspendCatching { Instant.parse(text) }.getOrNull()
 
                                     "StorageClass" -> currentStorageClass = text
                                 }

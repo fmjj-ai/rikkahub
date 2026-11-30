@@ -55,8 +55,8 @@ fun CustomHeaders(headers: List<CustomHeader>, onUpdate: ((List<CustomHeader>) -
 
         headers.forEach { header ->
             key(header.editKey) {
-                var headerName by remember(header.name) { mutableStateOf(header.name) }
-                var headerValue by remember(header.value) { mutableStateOf(header.value) }
+                var headerName by remember { mutableStateOf(header.name) }
+                var headerValue by remember { mutableStateOf(header.value) }
 
                 CardGroup {
                     item(
@@ -130,6 +130,15 @@ fun CustomHeaders(headers: List<CustomHeader>, onUpdate: ((List<CustomHeader>) -
 @Composable
 fun CustomBodies(customBodies: List<CustomBody>, onUpdate: ((List<CustomBody>) -> List<CustomBody>) -> Unit) {
     val context = LocalContext.current
+    val highlighter = LocalHighlighter.current
+    val darkMode = LocalDarkMode.current
+    val jsonVisualTransformation = remember(highlighter, darkMode) {
+        HighlightCodeVisualTransformation(
+            language = "json",
+            highlighter = highlighter,
+            darkMode = darkMode,
+        )
+    }
     Column(
         modifier = Modifier.padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -139,8 +148,8 @@ fun CustomBodies(customBodies: List<CustomBody>, onUpdate: ((List<CustomBody>) -
 
         customBodies.forEach { body ->
             key(body.editKey) {
-                var bodyKey by remember(body.key) { mutableStateOf(body.key) }
-                var bodyValueString by remember(body.value) {
+                var bodyKey by remember { mutableStateOf(body.key) }
+                var bodyValueString by remember {
                     mutableStateOf(jsonLenient.encodeToString(JsonElement.serializer(), body.value))
                 }
                 var jsonParseError by remember { mutableStateOf<String?>(null) }
@@ -198,11 +207,7 @@ fun CustomBodies(customBodies: List<CustomBody>, onUpdate: ((List<CustomBody>) -
                                     },
                                     minLines = 3,
                                     maxLines = 5,
-                                    visualTransformation = HighlightCodeVisualTransformation(
-                                        language = "json",
-                                        highlighter = LocalHighlighter.current,
-                                        darkMode = LocalDarkMode.current
-                                    ),
+                                    visualTransformation = jsonVisualTransformation,
                                     textStyle = LocalTextStyle.current.merge(fontFamily = JetbrainsMono),
                                 )
                             }

@@ -14,5 +14,9 @@ internal fun Bitmap.upright(context: Context, uri: Uri): Bitmap {
         if (exif.isFlipped) postScale(-1f, 1f)
         postRotate(exif.rotationDegrees.toFloat())
     }
-    return Bitmap.createBitmap(this, 0, 0, width, height, matrix, true)
+    val rotated = Bitmap.createBitmap(this, 0, 0, width, height, matrix, true)
+    if (rotated !== this) {
+        recycle()
+    }
+    return rotated
 }

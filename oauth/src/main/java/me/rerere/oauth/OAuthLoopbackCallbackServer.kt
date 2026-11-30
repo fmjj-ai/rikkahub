@@ -16,8 +16,10 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -108,12 +110,14 @@ class OAuthLoopbackCallbackServer(
                     foregroundServiceContext = foregroundServiceContext,
                     owner = this,
                 )
-            } catch (e: Exception) {
-                callbacks.remove(expectedState, registration)
-                foregroundServiceContext?.let {
-                    OAuthCallbackForegroundService.release(it, expectedState)
+            } catch (e: Throwable) {
+                withContext(NonCancellable) {
+                    callbacks.remove(expectedState, registration)
+                    foregroundServiceContext?.let {
+                        OAuthCallbackForegroundService.release(it, expectedState)
+                    }
+                    stopServerIfIdle()
                 }
-                stopServerIfIdle()
                 throw e
             }
         }
@@ -212,10 +216,13 @@ class OAuthLoopbackCallbackServer(
 
     private suspend fun stopServerIfIdle() {
         if (callbacks.isEmpty()) {
-            server?.stopSuspend(gracePeriodMillis = 0, timeoutMillis = 1_000)
-            server = null
-            redirectUri = null
-            localizedContext = null
+            try {
+                server?.stopSuspend(gracePeriodMillis = 0, timeoutMillis = 1_000)
+            } finally {
+                server = null
+                redirectUri = null
+                localizedContext = null
+            }
         }
     }
 
@@ -447,7 +454,9 @@ class OAuthLoopbackCallbackSession internal constructor(
 
     suspend fun close() {
         if (closed.compareAndSet(false, true)) {
-            owner.closeSession(expectedState, callback, foregroundServiceContext)
+            withContext(NonCancellable) {
+                owner.closeSession(expectedState, callback, foregroundServiceContext)
+            }
         }
     }
 }

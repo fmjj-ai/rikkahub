@@ -15,6 +15,7 @@ import me.rerere.common.http.awaitText
 import me.rerere.search.SearchResult.SearchResultItem
 import me.rerere.search.SearchService.Companion.httpClient
 import me.rerere.search.SearchService.Companion.json
+import me.rerere.search.SearchService.Companion.keyRoulette
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
@@ -55,10 +56,11 @@ object RikkaHubSearchService : SearchService<SearchServiceOptions.RikkaHubOption
                 put("includeImages", JsonPrimitive("false"))
             }
 
+            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
             val request = Request.Builder()
                 .url("https://api.rikka-ai.com/v1/search")
                 .post(body.toString().toRequestBody())
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .addHeader("Content-Type", "application/json")
                 .build()
 
@@ -66,21 +68,16 @@ object RikkaHubSearchService : SearchService<SearchServiceOptions.RikkaHubOption
 
             val response = httpClient.newCall(request).awaitText()
             if (response.isSuccessful) {
-                val responseBody = response.body.let {
-                    json.decodeFromString<RikkaHubSearchResponse>(it)
-                }
-
-                return@withContext Result.success(
-                    SearchResult(
-                        answer = responseBody.answer,
-                        items = responseBody.sources.take(commonOptions.resultSize).map {
-                            SearchResultItem(
-                                title = it.name,
-                                url = it.url,
-                                text = it.snippet
-                            )
-                        }
-                    )
+                val responseBody = json.decodeFromString<RikkaHubSearchResponse>(response.body)
+                SearchResult(
+                    answer = responseBody.answer,
+                    items = responseBody.sources.take(commonOptions.resultSize).map {
+                        SearchResultItem(
+                            title = it.name,
+                            url = it.url,
+                            text = it.snippet
+                        )
+                    }
                 )
             } else {
                 error("response failed #${response.code}: ${response.body}")
@@ -93,7 +90,7 @@ object RikkaHubSearchService : SearchService<SearchServiceOptions.RikkaHubOption
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.RikkaHubOptions
     ): Result<ScrapedResult> {
-        error("RikkaHub does not support scraping")
+        return Result.failure(UnsupportedOperationException("RikkaHub does not support scraping"))
     }
 
     @Serializable

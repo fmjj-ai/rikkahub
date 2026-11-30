@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -307,11 +308,14 @@ private fun ColumnScope.ModelList(
     val settings = settingsStore.settingsFlow
         .collectAsStateWithLifecycle()
 
-    val favoriteModels = settings.value.favoriteModels.mapNotNull { modelId ->
-        val model = settings.value.providers.findModelById(modelId) ?: return@mapNotNull null
-        if (model.type != modelType) return@mapNotNull null
-        val provider = model.findProvider(providers = settings.value.providers, checkOverwrite = false) ?: return@mapNotNull null
-        model to provider
+    val favoriteModels = remember(settings.value.favoriteModels, settings.value.providers, modelType) {
+        settings.value.favoriteModels.mapNotNull { modelId ->
+            val model = settings.value.providers.findModelById(modelId) ?: return@mapNotNull null
+            if (model.type != modelType) return@mapNotNull null
+            val provider = model.findProvider(providers = settings.value.providers, checkOverwrite = false)
+                ?: return@mapNotNull null
+            model to provider
+        }
     }
 
     var searchKeywords by remember { mutableStateOf("") }
@@ -591,19 +595,21 @@ private fun ColumnScope.ModelList(
 
     // 供应商Badge行
     val providerBadgeListState = rememberLazyListState()
+    val latestProviderPositions by rememberUpdatedState(providerPositions)
+    val latestProviders by rememberUpdatedState(providers)
     LaunchedEffect(lazyListState) {
         // 当LazyColumn滚动时，LazyRow也跟随滚动
         snapshotFlow { lazyListState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .debounce(100) // 防抖处理
-            .collect { index ->
-                if (index > 0) {
-                    val currentProvider = providerPositions.entries.findLast {
-                        index > it.value
+            .collect { firstVisibleIndex ->
+                if (firstVisibleIndex > 0) {
+                    val currentProvider = latestProviderPositions.entries.findLast {
+                        firstVisibleIndex >= it.value
                     }
-                    val index = providers.indexOfFirst { it.id == currentProvider?.key }
-                    if (index >= 0) {
-                        providerBadgeListState.animateScrollToItem(index)
+                    val providerIndex = latestProviders.indexOfFirst { it.id == currentProvider?.key }
+                    if (providerIndex >= 0) {
+                        providerBadgeListState.animateScrollToItem(providerIndex)
                     } else {
                         providerBadgeListState.requestScrollToItem(0)
                     }

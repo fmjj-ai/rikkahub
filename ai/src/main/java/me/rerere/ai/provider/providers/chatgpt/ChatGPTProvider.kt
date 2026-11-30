@@ -13,6 +13,8 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.AccountCredentialProvider
 import me.rerere.ai.provider.CustomHeader
+import me.rerere.ai.provider.DEFAULT_AUTO_COMPRESS_THRESHOLD_TOKENS
+import me.rerere.ai.provider.DEFAULT_CONTEXT_WINDOW_TOKENS
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -152,14 +154,14 @@ internal fun parseCodexModels(body: String): List<Model> {
         }?.ifEmpty { null } ?: listOf(Modality.TEXT, Modality.IMAGE)
         val reasoning = model["supported_reasoning_levels"]?.jsonArray?.isNotEmpty() == true
         val context = model["context_window"]?.jsonPrimitiveOrNull?.intOrNull?.takeIf { it > 0 }
-            ?: Model().contextWindowTokens
+            ?: DEFAULT_CONTEXT_WINDOW_TOKENS
         Model(
             modelId = slug,
             displayName = model.stringOrNull("display_name") ?: slug,
             inputModalities = modalities,
             abilities = if (reasoning) listOf(ModelAbility.TOOL, ModelAbility.REASONING) else listOf(ModelAbility.TOOL),
             contextWindowTokens = context,
-            autoCompressThresholdTokens = minOf(Model().autoCompressThresholdTokens, (context * 0.8).toInt().coerceAtLeast(1)),
+            autoCompressThresholdTokens = minOf(DEFAULT_AUTO_COMPRESS_THRESHOLD_TOKENS, (context * 0.8).toInt().coerceAtLeast(1)),
         )
     }.distinctBy { it.modelId }
 }

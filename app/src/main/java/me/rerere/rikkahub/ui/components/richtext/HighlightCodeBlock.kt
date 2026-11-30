@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -140,26 +140,28 @@ fun HighlightCodeBlock(
             .clip(MaterialTheme.shapes.large)
             .background(MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            HighlightCodeActions(
-                language = language,
-                scope = scope,
-                clipboardManager = clipboardManager,
-                code = code,
-                createDocumentLauncher = createDocumentLauncher,
-                navController = navController,
-                completeCodeBlock = completeCodeBlock,
-                previewMode = previewMode,
-                canInlinePreview = canInlinePreview,
-                onTogglePreviewMode = {
-                    previewMode = !previewMode
-                },
-            )
+        DisableSelection {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                HighlightCodeActions(
+                    language = language,
+                    scope = scope,
+                    clipboardManager = clipboardManager,
+                    code = code,
+                    createDocumentLauncher = createDocumentLauncher,
+                    navController = navController,
+                    completeCodeBlock = completeCodeBlock,
+                    previewMode = previewMode,
+                    canInlinePreview = canInlinePreview,
+                    onTogglePreviewMode = {
+                        previewMode = !previewMode
+                    },
+                )
+            }
         }
         Column(
             modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
@@ -214,35 +216,37 @@ fun HighlightCodeBlock(
                     Spacer(Modifier.height(4.dp))
                     // 代码折叠按钮
                     if (settings.displaySetting.codeBlockAutoCollapse && codeLines.size > COLLAPSE_LINES) {
-                        Box(
-                            modifier = Modifier
-                                .onClick {
-                                    isExpanded = !isExpanded
-                                }
-                                .fillMaxWidth(),
-                        ) {
-                            Row(
+                        DisableSelection {
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .onClick {
+                                        isExpanded = !isExpanded
+                                    }
+                                    .fillMaxWidth(),
                             ) {
-                                Icon(
-                                    imageVector = if (isExpanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                    modifier = Modifier.size(textStyle.fontSize.toDp())
-                                )
-                                Text(
-                                    text = if (isExpanded) {
-                                        stringResource(id = R.string.code_block_collapse)
-                                    } else {
-                                        stringResource(id = R.string.code_block_expand)
-                                    },
-                                    fontSize = textStyle.fontSize,
-                                    lineHeight = textStyle.lineHeight,
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (isExpanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.size(textStyle.fontSize.toDp())
+                                    )
+                                    Text(
+                                        text = if (isExpanded) {
+                                            stringResource(id = R.string.code_block_collapse)
+                                        } else {
+                                            stringResource(id = R.string.code_block_expand)
+                                        },
+                                        fontSize = textStyle.fontSize,
+                                        lineHeight = textStyle.lineHeight,
+                                    )
+                                }
                             }
                         }
                     }
@@ -262,21 +266,23 @@ private fun CodeBlockWithLineNumbersWrapped(
     val lineNumberWidth = remember(displayLines.size) {
         displayLines.size.toString().length
     }
-    SelectionContainer {
+    SelectableContent {
         Column {
             displayLines.forEachIndexed { index, line ->
                 Row(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = (index + 1).toString().padStart(lineNumberWidth, ' '),
-                        fontSize = textStyle.fontSize,
-                        lineHeight = textStyle.lineHeight,
-                        fontFamily = JetbrainsMono,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        softWrap = false,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
+                    DisableSelection {
+                        Text(
+                            text = (index + 1).toString().padStart(lineNumberWidth, ' '),
+                            fontSize = textStyle.fontSize,
+                            lineHeight = textStyle.lineHeight,
+                            fontFamily = JetbrainsMono,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            softWrap = false,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                    }
                     HighlightText(
                         code = line,
                         language = language,
@@ -319,24 +325,26 @@ private fun CodeBlockDefault(
             val lineNumberWidth = remember(displayLines.size) {
                 displayLines.size.toString().length
             }
-            Column(
-                modifier = Modifier.padding(end = 8.dp)
-            ) {
-                displayLines.forEachIndexed { index, _ ->
-                    Text(
-                        text = (index + 1).toString().padStart(lineNumberWidth, ' '),
-                        fontSize = textStyle.fontSize,
-                        lineHeight = textStyle.lineHeight,
-                        fontFamily = JetbrainsMono,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        softWrap = false,
-                    )
+            DisableSelection {
+                Column(
+                    modifier = Modifier.padding(end = 8.dp)
+                ) {
+                    displayLines.forEachIndexed { index, _ ->
+                        Text(
+                            text = (index + 1).toString().padStart(lineNumberWidth, ' '),
+                            fontSize = textStyle.fontSize,
+                            lineHeight = textStyle.lineHeight,
+                            fontFamily = JetbrainsMono,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
 
         // 代码列
-        SelectionContainer {
+        SelectableContent {
             HighlightText(
                 code = displayCode,
                 language = language,

@@ -409,7 +409,7 @@ class ChatService(
         previousJob?.cancel()
         val job = appScope.launch {
             try {
-                runCatching { previousJob?.join() }
+                previousJob?.join()
                 getInitializedConversation(conversationId)
                 finishInterruptedPendingTools(conversationId)
                 val current = session.state.value
@@ -422,6 +422,8 @@ class ChatService(
                 }
                 if (answer) handleMessageComplete(conversationId)
                 _generationDoneFlow.emit(conversationId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
                 addError(e, conversationId, title = context.getString(R.string.error_title_send_message))
@@ -475,6 +477,8 @@ class ChatService(
                     saveCurrentConversation(conversationId)
                 }
                 _generationDoneFlow.emit(conversationId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 addError(e, conversationId, title = context.getString(R.string.error_title_regenerate_message))
             }
@@ -516,6 +520,8 @@ class ChatService(
                 }
                 if (!hasPendingTools) handleMessageComplete(conversationId)
                 _generationDoneFlow.emit(conversationId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 addError(e, conversationId, title = context.getString(R.string.error_title_tool_approval))
             }
@@ -633,14 +639,17 @@ class ChatService(
                 }
                 val updatedConversation = getConversationFlow(conversationId).value
 
-                // 生成结束：取消 Live Update 通知，后台时发送完成通知
+                // 生成结束：取消 Live Update 通知，后台时发送完成通知（预览提取放后台，避免在主线程构建大文本 AST）
+                val preview = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                    updatedConversation.currentMessages.lastOrNull()
+                        ?.toText()?.let(me.rerere.rikkahub.data.visualization.VizFenceScanner::readableText)
+                        ?.take(50)?.trim() ?: ""
+                }
                 appEventBus.emit(
                     AppEvent.ChatGenerationEnded(
                         conversationId = conversationId,
                         senderName = senderName,
-                        contentPreview = updatedConversation.currentMessages.lastOrNull()
-                            ?.toText()?.let(me.rerere.rikkahub.data.visualization.VizFenceScanner::readableText)
-                            ?.take(50)?.trim() ?: "",
+                        contentPreview = preview,
                     )
                 )
             }.collect { chunk ->
@@ -663,6 +672,7 @@ class ChatService(
         }.onFailure {
             // 兜底取消 Live Update 通知（生成开始前失败时 onCompletion 不会执行）
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+            if (it is CancellationException) throw it
 
             it.printStackTrace()
             addError(it, conversationId, title = context.getString(R.string.error_title_generation))
@@ -701,27 +711,21 @@ class ChatService(
         var messagesNodes = conversation.messageNodes
 
         // 移除无效 tool (未执行的 Tool)
-        messagesNodes = messagesNodes.mapIndexed { _, node ->
-            // Check for Tool type with non-executed tools
-            val hasPendingTools = node.currentMessage.getTools().any { !it.isExecuted }
+        messagesNodes = messagesNodes.map { node ->
+            val tools = node.currentMessage.getTools()
+            val hasPendingTools = tools.any { !it.isExecuted }
 
             if (hasPendingTools) {
                 // Keep messages that are ready to resume, such as approved/denied/answered tools.
-                val hasResumableTool = node.currentMessage.getTools().any {
+                val hasResumableTool = tools.any {
                     !it.isExecuted && it.approvalState.canResumeToolExecution()
                 }
                 if (hasResumableTool) {
-                    return@mapIndexed node
-                }
-
-                // If all tools are executed, it's valid
-                val allToolsExecuted = node.currentMessage.getTools().all { it.isExecuted }
-                if (allToolsExecuted && node.currentMessage.getTools().isNotEmpty()) {
-                    return@mapIndexed node
+                    return@map node
                 }
 
                 // Remove messages that still have unresolved tool approvals.
-                return@mapIndexed node.copy(
+                return@map node.copy(
                     messages = node.messages.filter { it.id != node.currentMessage.id },
                     selectIndex = node.selectIndex - 1
                 )
@@ -782,27 +786,31 @@ class ChatService(
         if (!shouldGenerate) return
 
         runCatching {
-            val settings = settingsStore.settingsFlow.first()
-            val model = settings.requireFastModel()
-            val provider = model.resolveEndpoint(settings.providers) ?: error("快速模型的提供商或协议未配置")
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val settings = settingsStore.settingsFlow.first()
+                val model = settings.requireFastModel()
+                val provider = model.resolveEndpoint(settings.providers) ?: error("快速模型的提供商或协议未配置")
 
-            val providerHandler = providerManager.getProviderByType(provider)
-            val result = providerHandler.generateText(
-                providerSetting = provider,
-                messages = listOf(
-                    UIMessage.user(
-                        prompt = settings.titlePrompt.applyPlaceholders(
-                            "locale" to Locale.getDefault().displayName,
-                            "content" to conversation.currentMessages
-                                .takeLast(4).joinToString("\n\n") { it.summaryAsText(maxLength = 500) })
+                val providerHandler = providerManager.getProviderByType(provider)
+                val result = providerHandler.generateText(
+                    providerSetting = provider,
+                    messages = listOf(
+                        UIMessage.user(
+                            prompt = settings.titlePrompt.applyPlaceholders(
+                                "locale" to Locale.getDefault().displayName,
+                                "content" to conversation.currentMessages
+                                    .takeLast(4).joinToString("\n\n") { it.summaryAsText(maxLength = 500) })
+                        ),
                     ),
-                ),
-                params = backgroundTextGenerationParams(model, settings.fastModelReasoningLevel),
-            )
+                    params = backgroundTextGenerationParams(model, settings.fastModelReasoningLevel),
+                )
 
-            if (conversationId != conversation.id || !conversationRepo.existsConversationById(conversationId)) return
-            val title = result.choices.firstOrNull()?.message?.toText()?.trim().orEmpty()
-            updateConversationMetadataAndSave(conversationId, createIfMissing = false) { it.copy(title = title) }
+                if (conversationId != conversation.id || !conversationRepo.existsConversationById(conversationId)) {
+                    return@withContext
+                }
+                val title = result.choices.firstOrNull()?.message?.toText()?.trim().orEmpty()
+                updateConversationMetadataAndSave(conversationId, createIfMissing = false) { it.copy(title = title) }
+            }
         }.onFailure {
             if (it is CancellationException) throw it
             it.printStackTrace()
@@ -819,35 +827,39 @@ class ChatService(
 
     suspend fun generateSuggestion(conversationId: Uuid, conversation: Conversation) {
         runCatching {
-            val settings = settingsStore.settingsFlow.first()
-            if (!settings.enableSuggestion) return
-            val model = settings.requireFastModel()
-            val provider = model.resolveEndpoint(settings.providers) ?: error("快速模型的提供商或协议未配置")
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val settings = settingsStore.settingsFlow.first()
+                if (!settings.enableSuggestion) return@withContext
+                val model = settings.requireFastModel()
+                val provider = model.resolveEndpoint(settings.providers) ?: error("快速模型的提供商或协议未配置")
 
-            sessions[conversationId]?.let {
-                updateConversationState(conversationId) { it.copy(chatSuggestions = emptyList()) }
-            }
+                sessions[conversationId]?.let {
+                    updateConversationState(conversationId) { it.copy(chatSuggestions = emptyList()) }
+                }
 
-            val providerHandler = providerManager.getProviderByType(provider)
-            val result = providerHandler.generateText(
-                providerSetting = provider,
-                messages = listOf(
-                    UIMessage.user(
-                        settings.suggestionPrompt.applyPlaceholders(
-                            "locale" to Locale.getDefault().displayName,
-                            "content" to conversation.currentMessages
-                                .takeLast(8).joinToString("\n\n") { it.summaryAsText(maxLength = 500) }),
-                    )
-                ),
-                params = backgroundTextGenerationParams(model, settings.fastModelReasoningLevel),
-            )
-            val suggestions =
-                result.choices.firstOrNull()?.message?.toText()?.split("\n")?.map { it.trim() }
-                    ?.filter { it.isNotBlank() } ?: emptyList()
+                val providerHandler = providerManager.getProviderByType(provider)
+                val result = providerHandler.generateText(
+                    providerSetting = provider,
+                    messages = listOf(
+                        UIMessage.user(
+                            settings.suggestionPrompt.applyPlaceholders(
+                                "locale" to Locale.getDefault().displayName,
+                                "content" to conversation.currentMessages
+                                    .takeLast(8).joinToString("\n\n") { it.summaryAsText(maxLength = 500) }),
+                        )
+                    ),
+                    params = backgroundTextGenerationParams(model, settings.fastModelReasoningLevel),
+                )
+                val suggestions =
+                    result.choices.firstOrNull()?.message?.toText()?.split("\n")?.map { it.trim() }
+                        ?.filter { it.isNotBlank() } ?: emptyList()
 
-            if (conversationId != conversation.id || !conversationRepo.existsConversationById(conversationId)) return
-            updateConversationMetadataAndSave(conversationId, createIfMissing = false) {
-                it.copy(chatSuggestions = suggestions.take(10))
+                if (conversationId != conversation.id || !conversationRepo.existsConversationById(conversationId)) {
+                    return@withContext
+                }
+                updateConversationMetadataAndSave(conversationId, createIfMissing = false) {
+                    it.copy(chatSuggestions = suggestions.take(10))
+                }
             }
         }.onFailure {
             if (it is CancellationException) throw it
@@ -1212,6 +1224,8 @@ class ChatService(
 
                 // Save the conversation after translation is complete
                 saveCurrentConversation(conversationId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Clear translation field on error
                 clearTranslationField(conversationId, message.id)
@@ -1223,25 +1237,22 @@ class ChatService(
     private fun updateTranslationField(
         conversationId: Uuid,
         messageId: Uuid,
-        translationText: String
+        translationText: String?
     ) {
-        val currentConversation = getConversationFlow(conversationId).value
-        val updatedNodes = currentConversation.messageNodes.map { node ->
-            if (node.messages.any { it.id == messageId }) {
-                val updatedMessages = node.messages.map { msg ->
-                    if (msg.id == messageId) {
-                        msg.copy(translation = translationText)
-                    } else {
-                        msg
-                    }
+        updateConversationState(conversationId) { currentConversation ->
+            val updatedNodes = currentConversation.messageNodes.map { node ->
+                if (node.messages.any { it.id == messageId }) {
+                    node.copy(
+                        messages = node.messages.map { msg ->
+                            if (msg.id == messageId) msg.copy(translation = translationText) else msg
+                        }
+                    )
+                } else {
+                    node
                 }
-                node.copy(messages = updatedMessages)
-            } else {
-                node
             }
+            currentConversation.copy(messageNodes = updatedNodes)
         }
-
-        updateConversation(conversationId, currentConversation.copy(messageNodes = updatedNodes))
     }
 
     // ---- 消息操作 ----
@@ -1376,30 +1387,14 @@ class ChatService(
     }
 
     fun clearTranslationField(conversationId: Uuid, messageId: Uuid) {
-        val currentConversation = getConversationFlow(conversationId).value
-        val updatedNodes = currentConversation.messageNodes.map { node ->
-            if (node.messages.any { it.id == messageId }) {
-                val updatedMessages = node.messages.map { msg ->
-                    if (msg.id == messageId) {
-                        msg.copy(translation = null)
-                    } else {
-                        msg
-                    }
-                }
-                node.copy(messages = updatedMessages)
-            } else {
-                node
-            }
-        }
-
-        updateConversation(conversationId, currentConversation.copy(messageNodes = updatedNodes))
+        updateTranslationField(conversationId, messageId, null)
     }
 
     // 停止当前会话生成任务（不清理会话缓存）
     suspend fun stopGeneration(conversationId: Uuid) {
         val job = sessions[conversationId]?.getJob() ?: return
         job.cancel()
-        runCatching { job.join() }
+        job.join()
         finishInterruptedPendingTools(conversationId)
     }
 }

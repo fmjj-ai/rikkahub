@@ -16,6 +16,7 @@ data class ContextCompaction(
 )
 
 /** 不包含 usage、翻译和摘要，编辑内容或切换分支后旧摘要会自动失效。 */
+@OptIn(ExperimentalStdlibApi::class)
 fun List<UIMessage>.contextFingerprint(): String {
     val digest = MessageDigest.getInstance("SHA-256")
     for (message in this) {
@@ -23,7 +24,7 @@ fun List<UIMessage>.contextFingerprint(): String {
         digest.update(message.role.name.toByteArray())
         digest.update(json.encodeToString(message.parts).toByteArray())
     }
-    return digest.digest().joinToString("") { "%02x".format(it) }
+    return digest.digest().toHexString()
 }
 
 fun List<UIMessage>.contextMessages(): List<UIMessage> {
@@ -61,8 +62,13 @@ fun List<UIMessage>.compressionBoundary(keepRecentMessages: Int = 4): Int? {
 }
 
 /** 返回原始记录中的压缩终点，避免反复压缩只有摘要、没有新历史的上下文。 */
-fun List<UIMessage>.compressionTarget(keepRecentMessages: Int = 4): Int? {
-    val active = contextMessages()
+fun List<UIMessage>.compressionTarget(keepRecentMessages: Int = 4): Int? =
+    compressionTarget(active = contextMessages(), keepRecentMessages = keepRecentMessages)
+
+private fun List<UIMessage>.compressionTarget(
+    active: List<UIMessage>,
+    keepRecentMessages: Int = 4,
+): Int? {
     if (keepRecentMessages <= 0) {
         val last = active.lastOrNull { !it.isContextCheckpoint } ?: return null
         return indexOfFirst { it.id == last.id }.takeIf { it >= 0 }
@@ -214,6 +220,6 @@ fun List<UIMessage>.contextUsage(model: Model, systemPrompt: String = "", messag
         outputTokens = output,
         cachedTokens = usage?.cachedTokens ?: 0,
         estimated = !hasMatchingRequest || usage == null || trailing > 0,
-        canCompress = compressionTarget() != null,
+        canCompress = compressionTarget(active = messages) != null,
     )
 }

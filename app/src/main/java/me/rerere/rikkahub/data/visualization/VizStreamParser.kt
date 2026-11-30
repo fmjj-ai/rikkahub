@@ -15,8 +15,14 @@ object VizStreamParser {
         onAcceptedSpec: ((VizSpec) -> Unit)? = null,
     ): VizStreamState {
         if (previous.failed || fragment.isEmpty()) return previous
-        val source = previous.source + fragment
-        if (source.length > MAX_BYTES || source.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
+        val mergedSurrogateAdjustment =
+            if (previous.source.isNotEmpty() && previous.source.last().isHighSurrogate() && fragment.first().isLowSurrogate()) {
+                2
+            } else {
+                0
+            }
+        val sourceBytes = previous.sourceBytes + utf8ByteCount(fragment) + mergedSurrogateAdjustment
+        if (previous.source.length + fragment.length > MAX_BYTES || sourceBytes > MAX_BYTES) {
             return diagnose(
                 previous,
                 "stream_budget",
@@ -25,8 +31,9 @@ object VizStreamParser {
                 fatal = true,
             )
         }
+        val source = previous.source + fragment
         val input = previous.pending + fragment
-        var state = previous.copy(source = source, pending = "")
+        var state = previous.copy(source = source, pending = "", sourceBytes = sourceBytes)
         var cursor = 0
         while (true) {
             val end = input.indexOf('\n', cursor)
@@ -36,7 +43,7 @@ object VizStreamParser {
             cursor = end + 1
         }
         val pending = input.substring(cursor)
-        return if (pending.toByteArray(Charsets.UTF_8).size > MAX_RECORD_BYTES) {
+        return if (utf8ByteCount(pending) > MAX_RECORD_BYTES) {
             diagnose(state, "record_budget", "单条流式记录超过 8 KiB", onDiagnostic = onDiagnostic, fatal = true)
         } else state.copy(pending = pending)
     }
@@ -85,7 +92,7 @@ object VizStreamParser {
         onDiagnostic: ((VizDiagnostic) -> Unit)?,
     ): VizStreamState {
         var state = previous.copy(physicalLines = previous.physicalLines + 1)
-        if (line.toByteArray(Charsets.UTF_8).size > MAX_RECORD_BYTES) {
+        if (utf8ByteCount(line) > MAX_RECORD_BYTES) {
             return diagnose(state, "record_budget", "单条流式记录超过 8 KiB", onDiagnostic = onDiagnostic, fatal = true)
         }
         if (line.isBlank()) return state
@@ -230,4 +237,38 @@ object VizStreamParser {
         if (slot) value = JsonObject(value + ("slot" to (operation["slot"] ?: items.getOrNull(index)?.obj()?.get("slot") ?: JsonPrimitive("controls"))))
         return if (add) items + value else items.toMutableList().also { it[index] = value }
     }
+}
+
+/** 零分配计算 UTF-8 字节长度，孤立代理项与 `String.toByteArray(Charsets.UTF_8).size` 语义完全一致（替换为 1 字节 `?`）。 */
+internal fun utf8ByteCount(text: CharSequence): Int {
+    var bytes = 0
+    var index = 0
+    val length = text.length
+    while (index < length) {
+        val c = text[index]
+        when {
+            c.code < 0x80 -> {
+                bytes += 1
+                index += 1
+            }
+            c.code < 0x800 -> {
+                bytes += 2
+                index += 1
+            }
+            c.isSurrogate() -> {
+                if (c.isHighSurrogate() && index + 1 < length && text[index + 1].isLowSurrogate()) {
+                    bytes += 4
+                    index += 2
+                } else {
+                    bytes += 1
+                    index += 1
+                }
+            }
+            else -> {
+                bytes += 3
+                index += 1
+            }
+        }
+    }
+    return bytes
 }

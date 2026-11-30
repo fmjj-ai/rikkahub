@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -80,6 +79,7 @@ import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
+import me.rerere.rikkahub.ui.components.richtext.SelectableContent
 import me.rerere.rikkahub.ui.components.message.tools.PlotFunctionToolContent
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.richtext.buildMarkdownPreviewHtml
@@ -449,16 +449,10 @@ private fun MessagePartsBlock(
                             }
                         }
 
-                        // 流式生成期间不启用 SelectionContainer：Markdown 在不断重渲染，
-                        // 内部可选择的 Text 会频繁注册/注销，与 Compose 选择工具栏在绘制阶段
-                        // 对 selectable 列表的排序产生并发修改，导致 ConcurrentModificationException。
-                        // 生成结束且最终准备输入提交后才启用选择，避免最后一份异步快照仍在替换正文。
-                        if (loading || prepared?.settled == false) {
+                        // 流式生成期间置空 SelectionRegistrar，避免高频更新 Text 与选择工具栏排序产生并发修改；
+                        // 使用 SelectableContent 原地切换可选择态，零拆卸保留整个子树、remember 缓存与触摸滚动手势。
+                        SelectableContent(enabled = !loading && prepared?.settled != false) {
                             textContent()
-                        } else {
-                            SelectionContainer {
-                                textContent()
-                            }
                         }
                     }
 
@@ -520,8 +514,7 @@ private fun MessagePartsBlock(
                     }
 
                     is UIMessagePart.Image -> {
-                        val isImageLoading =
-                            part.url.isBlank() || part.url.matches(Regex("^data:image/[^;]*;base64,\\s*$"))
+                        val isImageLoading = isBlankOrEmptyDataImageUrl(part.url)
                         if (isImageLoading) {
                             Box(
                                 modifier = Modifier
@@ -666,4 +659,18 @@ private fun MessagePartsBlock(
             }
         }
     }
+}
+
+private fun isBlankOrEmptyDataImageUrl(url: String): Boolean {
+    if (url.isBlank()) return true
+    val prefix = "data:image/"
+    if (!url.startsWith(prefix)) return false
+    val semicolonIndex = url.indexOf(';', startIndex = prefix.length)
+    if (semicolonIndex < 0) return false
+    val marker = ";base64,"
+    if (!url.startsWith(marker, startIndex = semicolonIndex)) return false
+    for (index in (semicolonIndex + marker.length) until url.length) {
+        if (!url[index].isWhitespace()) return false
+    }
+    return true
 }

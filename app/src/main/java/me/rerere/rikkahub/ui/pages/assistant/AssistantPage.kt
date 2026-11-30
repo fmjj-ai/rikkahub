@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.flowOf
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
@@ -202,7 +203,19 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                         state = reorderableState,
                         key = assistant.id,
                     ) { isDragging ->
-                        val memories by vm.getMemories(assistant).collectAsStateWithLifecycle(
+                        val memoriesFlow = remember(
+                            vm,
+                            assistant.id,
+                            assistant.enableMemory,
+                            assistant.useGlobalMemory,
+                        ) {
+                            if (assistant.enableMemory) {
+                                vm.getMemories(assistant)
+                            } else {
+                                flowOf(emptyList())
+                            }
+                        }
+                        val memories by memoriesFlow.collectAsStateWithLifecycle(
                             initialValue = emptyList(),
                         )
                         val detail = Screen.AssistantDetail(assistant.id.toString())

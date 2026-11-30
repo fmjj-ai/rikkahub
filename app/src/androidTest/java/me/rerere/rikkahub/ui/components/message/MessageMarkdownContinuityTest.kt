@@ -1,13 +1,13 @@
 package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.test.junit4.createComposeRule
 import me.rerere.rikkahub.ui.components.richtext.MarkdownPreparationState
+import me.rerere.rikkahub.ui.components.richtext.SelectableContent
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -20,6 +20,8 @@ class MessageMarkdownContinuityTest {
         val mounted = mutableStateOf(true)
         var latest: MarkdownPreparationState? = null
         var firstCompleted: MarkdownPreparationState? = null
+        var rememberedTokenBeforeFinish: Any? = null
+        var rememberedTokenAfterFinish: Any? = null
         val rendered = mutableListOf<MarkdownPreparationState>()
         val heights = mutableListOf<Int>()
         compose.setContent {
@@ -33,11 +35,15 @@ class MessageMarkdownContinuityTest {
                     )
                     val snapshot = display.snapshot
                     SideEffect { latest = snapshot }
-                    val content = @Composable {
-                        SideEffect { rendered += snapshot }
+                    SelectableContent(enabled = !loading.value && display.settled) {
+                        val token = remember { Any() }
+                        SideEffect {
+                            rendered += snapshot
+                            if (loading.value) rememberedTokenBeforeFinish = token
+                            else rememberedTokenAfterFinish = token
+                        }
                         Column(Modifier.onSizeChanged { heights += it.height }) { Text(snapshot.fallbackText) }
                     }
-                    if (loading.value || !display.settled) content() else SelectionContainer { content() }
                 }
             }
         }
@@ -53,6 +59,8 @@ class MessageMarkdownContinuityTest {
             assertTrue(rendered.isNotEmpty())
             assertTrue(rendered.all { it === firstCompleted })
             assertTrue(heights.all { it > 0 })
+            assertNotNull(rememberedTokenBeforeFinish)
+            assertSame(rememberedTokenBeforeFinish, rememberedTokenAfterFinish)
             mounted.value = false
         }
         compose.waitForIdle()

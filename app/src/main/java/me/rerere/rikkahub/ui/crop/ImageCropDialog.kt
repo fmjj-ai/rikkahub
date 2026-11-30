@@ -91,12 +91,16 @@ fun ImageCropDialog(
         if (cropping || busy) return
         cropping = true
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.Default) { state.crop(maxResultSize) }
-            }.onSuccess(onConfirm).onFailure {
+            try {
+                val cropped = withContext(Dispatchers.Default) { state.crop(maxResultSize) }
+                onConfirm(cropped)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 Toast.makeText(context, cropFailed, Toast.LENGTH_SHORT).show()
+            } finally {
+                cropping = false
             }
-            cropping = false
         }
     }
 

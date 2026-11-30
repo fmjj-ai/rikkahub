@@ -299,8 +299,16 @@ class GenerationHandler(
                                 output = maybeTruncateToolOutput(tool.toolCallId, result, hasShellAccess)
                             )
                         }.onFailure {
-                            // 取消必须向上传播，否则停止生成会被误报为工具执行错误
-                            if (it is CancellationException) throw it
+                            // 区分外层生成任务被取消 与 工具内部局部 withTimeout 超时（TimeoutCancellationException）
+                            if (it is kotlinx.coroutines.TimeoutCancellationException) {
+                                kotlinx.coroutines.currentCoroutineContext().let { ctx ->
+                                    if (!ctx[kotlinx.coroutines.Job]?.isActive.let { active -> active ?: true }) {
+                                        throw it
+                                    }
+                                }
+                            } else if (it is CancellationException) {
+                                throw it
+                            }
                             it.printStackTrace()
                             executedTools += tool.copy(
                                 output = listOf(

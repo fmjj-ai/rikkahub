@@ -148,9 +148,8 @@ data class UIMessage(
                 }
             }
             // Handle Reasoning End
-            if (parts.filterIsInstance<UIMessagePart.Reasoning>()
-                    .isNotEmpty() && delta.parts.filterIsInstance<UIMessagePart.Reasoning>()
-                    .isEmpty()
+            if (parts.any { it is UIMessagePart.Reasoning } &&
+                delta.parts.none { it is UIMessagePart.Reasoning }
             ) {
                 newParts = newParts.map { part ->
                     if (part is UIMessagePart.Reasoning && part.finishedAt == null) {

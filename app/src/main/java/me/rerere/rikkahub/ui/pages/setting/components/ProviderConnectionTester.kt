@@ -32,6 +32,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.ModelType
@@ -55,13 +58,14 @@ fun ProviderConnectionTester(
 ) {
     var showTestDialog by remember { mutableStateOf(false) }
     val providerManager = koinInject<ProviderManager>()
-    val scope = rememberCoroutineScope()
 
     IconButton(onClick = { showTestDialog = true }) {
         Icon(HugeIcons.Connect, null)
     }
 
     if (showTestDialog) {
+        val scope = rememberCoroutineScope()
+        var testJob by remember { mutableStateOf<Job?>(null) }
         var model by remember(internalProvider) {
             mutableStateOf(internalProvider.models.firstOrNull { it.type == ModelType.CHAT })
         }
@@ -78,7 +82,10 @@ fun ProviderConnectionTester(
         }
 
         AlertDialog(
-            onDismissRequest = { showTestDialog = false },
+            onDismissRequest = {
+                testJob?.cancel()
+                showTestDialog = false
+            },
             title = {
                 Text(stringResource(R.string.setting_provider_page_test_connection))
             },
@@ -113,7 +120,12 @@ fun ProviderConnectionTester(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showTestDialog = false }) {
+                TextButton(
+                    onClick = {
+                        testJob?.cancel()
+                        showTestDialog = false
+                    }
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
             },
@@ -121,6 +133,7 @@ fun ProviderConnectionTester(
                 TextButton(
                     onClick = {
                         val selectedModel = model ?: return@TextButton
+                        testJob?.cancel()
                         val endpoint = when (val provider = internalProvider) {
                             is ProviderSetting.MultiProtocol -> provider.endpointOrNull(
                                 selectedModel.protocol ?: provider.defaultProtocol
@@ -137,7 +150,7 @@ fun ProviderConnectionTester(
                         }
                         val provider = providerManager.getProviderByType(endpoint)
                         resetStates()
-                        scope.launch {
+                        testJob = scope.launch {
                             launch {
                                 runCatching {
                                     nonStreamingState = UiState.Loading
@@ -150,11 +163,15 @@ fun ProviderConnectionTester(
                                             customBody = selectedModel.customBodies
                                         )
                                     )
+                                    ensureActive()
                                     val text = chunk.choices.firstOrNull()?.message?.parts
                                         ?.filterIsInstance<UIMessagePart.Text>()
                                         ?.joinToString("") { it.text } ?: ""
                                     nonStreamingState = UiState.Success(text)
-                                }.onFailure { nonStreamingState = UiState.Error(it) }
+                                }.onFailure {
+                                    if (it is CancellationException) throw it
+                                    nonStreamingState = UiState.Error(it)
+                                }
                             }
                             launch {
                                 runCatching {
@@ -169,12 +186,17 @@ fun ProviderConnectionTester(
                                         )
                                     )
                                     flow.collect { chunk ->
+                                        ensureActive()
                                         chunk.choices.firstOrNull()?.delta?.parts
                                             ?.filterIsInstance<UIMessagePart.Text>()
                                             ?.forEach { streamingText += it.text }
                                     }
+                                    ensureActive()
                                     streamingState = UiState.Success("")
-                                }.onFailure { streamingState = UiState.Error(it) }
+                                }.onFailure {
+                                    if (it is CancellationException) throw it
+                                    streamingState = UiState.Error(it)
+                                }
                             }
                             launch {
                                 runCatching {
@@ -194,6 +216,7 @@ fun ProviderConnectionTester(
                                             customBody = selectedModel.customBodies
                                         )
                                     )
+                                    ensureActive()
                                     val message = chunk.choices.firstOrNull()?.message
                                     val toolCall = message?.parts
                                         ?.filterIsInstance<UIMessagePart.Tool>()
@@ -207,7 +230,10 @@ fun ProviderConnectionTester(
                                         "未调用工具，响应: $text"
                                     }
                                     toolsState = UiState.Success(result)
-                                }.onFailure { toolsState = UiState.Error(it) }
+                                }.onFailure {
+                                    if (it is CancellationException) throw it
+                                    toolsState = UiState.Error(it)
+                                }
                             }
                         }
                     }

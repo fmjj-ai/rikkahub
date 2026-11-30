@@ -19,8 +19,19 @@ class DefaultProvidersTest {
         assertEquals("https://ai-gateway.vercel.sh/v1", provider.baseUrl)
         assertFalse(provider.enabled)
         assertTrue(provider.builtIn)
+        assertTrue(provider.useResponseApi)
         assertTrue(provider.balanceOption.enabled)
         assertEquals("/credits", provider.balanceOption.apiPath)
         assertEquals("balance", provider.balanceOption.resultPath)
+    }
+
+    @Test
+    fun `openai providers default to response api`() {
+        assertTrue(ProviderSetting.OpenAI().useResponseApi)
+        assertTrue(
+            DEFAULT_PROVIDERS
+                .filterIsInstance<ProviderSetting.OpenAI>()
+                .all { it.useResponseApi }
+        )
     }
 }

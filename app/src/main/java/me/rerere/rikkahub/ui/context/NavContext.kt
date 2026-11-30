@@ -1,9 +1,11 @@
 package me.rerere.rikkahub.ui.context
 
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.navigation3.runtime.NavKey
 import me.rerere.rikkahub.Screen
 
+@Stable
 class Navigator(
     private val backStack: MutableList<NavKey>,
     private val unanchoredOrigins: MutableMap<String, String> = mutableMapOf(),

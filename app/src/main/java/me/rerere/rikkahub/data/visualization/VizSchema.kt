@@ -78,6 +78,7 @@ data class VizStreamState(
     val diagnostics: List<VizDiagnostic> = emptyList(),
     val diagnosticCount: Int = 0,
     val lifecycle: VizLifecycle = VizLifecycle.RECEIVING,
+    val sourceBytes: Int = 0,
 )
 
 open class VizException(message: String) : IllegalArgumentException(message)

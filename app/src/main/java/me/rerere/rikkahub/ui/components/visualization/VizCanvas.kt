@@ -72,11 +72,16 @@ internal fun VizCanvas(
     val dark = colors.surface.luminance() < 0.5f
     val textStyle = MaterialTheme.typography.bodySmall
     val measurer = rememberTextMeasurer(cacheSize = 64)
-    val description = buildString {
-        append(title)
-        node.shapes.filter { it.type == "text" }.forEach {
-            append("，")
-            append(it.values.string("text"))
+    val scratchPath = remember { Path() }
+    val description = remember(title, node.shapes) {
+        buildString {
+            append(title)
+            node.shapes.forEach {
+                if (it.type == "text") {
+                    append("，")
+                    append(it.values.string("text"))
+                }
+            }
         }
     }
     fun color(token: String): Color = when (token) {
@@ -87,7 +92,7 @@ internal fun VizCanvas(
         "@outline" -> colors.outline
         "@success" -> if (dark) Color(0xFF93D49B) else Color(0xFF246A33)
         "@warning" -> if (dark) Color(0xFFFFCE72) else Color(0xFF815600)
-        else -> Color((0xFF000000L or token.drop(1).toLong(16)).toInt())
+        else -> Color((0xFF000000L or java.lang.Long.parseLong(token, 1, token.length, 16)).toInt())
     }
     Column(
         modifier = if (fillStage) Modifier.fillMaxSize() else Modifier,
@@ -191,27 +196,27 @@ internal fun VizCanvas(
                             "polyline", "plot" -> if (stroke != Color.Transparent && sw > 0) {
                                 shape.paths.forEach { points ->
                                     if (points.size >= 2) {
-                                        val path = Path()
-                                        path.moveTo(points.first().x.toFloat(), points.first().y.toFloat())
+                                        scratchPath.reset()
+                                        scratchPath.moveTo(points.first().x.toFloat(), points.first().y.toFloat())
                                         for (index in 1 until points.size) {
-                                            path.lineTo(points[index].x.toFloat(), points[index].y.toFloat())
+                                            scratchPath.lineTo(points[index].x.toFloat(), points[index].y.toFloat())
                                         }
-                                        drawPath(path, stroke, style = Stroke(sw))
+                                        drawPath(scratchPath, stroke, style = Stroke(sw))
                                     }
                                 }
                             }
                             "path" -> {
-                                val path = Path()
+                                scratchPath.reset()
                                 shape.commands.forEach { command ->
                                     when (command.command) {
-                                        'M' -> path.moveTo(command.x.toFloat(), command.y.toFloat())
-                                        'L' -> path.lineTo(command.x.toFloat(), command.y.toFloat())
-                                        'Z' -> path.close()
+                                        'M' -> scratchPath.moveTo(command.x.toFloat(), command.y.toFloat())
+                                        'L' -> scratchPath.lineTo(command.x.toFloat(), command.y.toFloat())
+                                        'Z' -> scratchPath.close()
                                     }
                                 }
-                                if (fill != Color.Transparent) drawPath(path, fill)
+                                if (fill != Color.Transparent) drawPath(scratchPath, fill)
                                 if (stroke != Color.Transparent && sw > 0) {
-                                    drawPath(path, stroke, style = Stroke(sw))
+                                    drawPath(scratchPath, stroke, style = Stroke(sw))
                                 }
                             }
                         }

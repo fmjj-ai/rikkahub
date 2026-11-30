@@ -26,14 +26,12 @@ class OAuthCallbackForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!hasActiveSessions()) {
-            stopService()
-            return START_NOT_STICKY
-        }
-
+        // Android 8+ 要求 startForegroundService 启动后必须先调用 startForeground，即使会话已提前结束也不能跳过
         val started = startForegroundCompat()
         notifyForegroundStarted(started)
-        if (!started) stopService()
+        if (!started || !hasActiveSessions()) {
+            stopService()
+        }
         return START_NOT_STICKY
     }
 
@@ -146,11 +144,15 @@ class OAuthCallbackForegroundService : Service() {
                 }
             }
 
-            val started = withTimeoutOrNull(FOREGROUND_START_TIMEOUT) {
-                foregroundStarted.await()
-            } == true
-            if (!started) release(appContext, sessionId)
-            return started
+            var started = false
+            try {
+                started = withTimeoutOrNull(FOREGROUND_START_TIMEOUT) {
+                    foregroundStarted.await()
+                } == true
+                return started
+            } finally {
+                if (!started) release(appContext, sessionId)
+            }
         }
 
         internal fun release(context: Context, sessionId: String) {

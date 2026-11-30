@@ -11,7 +11,10 @@ import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.scale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -28,10 +31,15 @@ internal class CropImage(val bitmap: Bitmap, val preview: ImageBitmap)
  */
 internal suspend fun loadCropImage(context: Context, uri: Uri, maxSize: Int): CropImage? =
     withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                runCatching { decodeWithImageDecoder(context, uri, maxSize) }.getOrElse {
-                    Log.w(TAG, "ImageDecoder failed for $uri, falling back to BitmapFactory", it)
+                try {
+                    decodeWithImageDecoder(context, uri, maxSize)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "ImageDecoder failed for $uri, falling back to BitmapFactory", e)
                     decodeWithBitmapFactory(context, uri, maxSize)
                 }
             } else {
@@ -54,9 +62,12 @@ internal suspend fun loadCropImage(context: Context, uri: Uri, maxSize: Int): Cr
                 bitmap
             }
             CropImage(bitmap, preview.asImageBitmap())
-        }.onFailure {
-            Log.e(TAG, "Failed to load $uri", it)
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to load $uri", e)
+            null
+        }
     }
 
 // ImageDecoder 自己会按 EXIF 摆正，也能解 HEIF

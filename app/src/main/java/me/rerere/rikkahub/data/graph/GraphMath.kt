@@ -1,14 +1,21 @@
 package me.rerere.rikkahub.data.graph
 
+private val LATEX_TOKEN_REGEX = Regex("""(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[a-z]+\d*|[^\s]""")
+private val SCIENTIFIC_NUMBER_REGEX = Regex("""(.+)[eE]([+-]?\d+)""")
+private val GRAPH_TEXT_PART_REGEX = Regex(
+    """\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|[A-Za-z0-9π√(][A-Za-z0-9π√\s.+*/^()=,−⁰¹²³⁴⁵⁶⁷⁸⁹-]*"""
+)
+private val SQRT_NUMBER_REGEX = Regex("""√(\d+(?:\.\d+)?)""")
+
 // 只排版本工具允许的数学语法；不执行标签中的代码或修改真正用于求值的表达式。
 fun graphExpressionLatex(source: String): String? = runCatching {
     val normalized = ExpressionCompiler.normalize(source)
-    ExpressionCompiler.compile(normalized)
+    ExpressionCompiler.compileNormalized(normalized)
     GraphLatexParser(normalized).parse()
 }.getOrNull()
 
 private class GraphLatexParser(source: String) {
-    private val tokens = Regex("""(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[a-z]+\d*|[^\s]""").findAll(source)
+    private val tokens = LATEX_TOKEN_REGEX.findAll(source)
         .map { it.value }.toList()
     private var index = 0
     private data class Term(val latex: String, val precedence: Int = 10)
@@ -52,7 +59,7 @@ private class GraphLatexParser(source: String) {
             }
             token == "pi" -> Term("\\pi")
             else -> {
-                val scientific = Regex("""(.+)[eE]([+-]?\d+)""").matchEntire(token)
+                val scientific = SCIENTIFIC_NUMBER_REGEX.matchEntire(token)
                 Term(if (scientific == null) token else
                     "${scientific.groupValues[1]}\\times 10^{${scientific.groupValues[2]}}",
                     if (scientific == null) 10 else 2)
@@ -80,16 +87,15 @@ data class GraphTextPart(val text: String, val math: Boolean = false)
 // 新标签可直接使用行内 LaTeX；旧记录中的 y=表达式和坐标也按同一规则排版。
 fun graphTextParts(text: String): List<GraphTextPart> {
     val parts = mutableListOf<GraphTextPart>()
-    val pattern = Regex("""\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|[A-Za-z0-9π√(][A-Za-z0-9π√\s.+*/^()=,−⁰¹²³⁴⁵⁶⁷⁸⁹-]*""")
     var end = 0
-    pattern.findAll(text).forEach { match ->
+    GRAPH_TEXT_PART_REGEX.findAll(text).forEach { match ->
         if (match.range.first > end) parts.add(GraphTextPart(text.substring(end, match.range.first)))
         val raw = match.value.trimEnd()
         val latex = when {
             raw.startsWith('$') || raw.startsWith("\\(") || raw.startsWith("\\[") -> raw
             else -> {
                 val normalized = raw.replace("²", "^2").replace("³", "^3")
-                    .replace(Regex("""√(\d+(?:\.\d+)?)"""), "sqrt($1)")
+                    .replace(SQRT_NUMBER_REGEX, "sqrt($1)")
                 val equation = normalized.split('=')
                 if (equation.size == 2 && equation.first().trim() == "y") {
                     graphExpressionLatex(equation.last())?.let { "y=$it" }

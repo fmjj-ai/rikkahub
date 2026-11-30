@@ -35,8 +35,10 @@ internal fun VizFullscreenContent(
             nodes.flatMap(::ids)
         }
     }
-    remember(structure, projection.scenes.isNotEmpty()) { presentation.beginTransfer(sessionKey); true }
-    LaunchedEffect(structure, projection.scenes.isNotEmpty()) { focus.clearFocus(force = true) }
+    LaunchedEffect(structure, projection.scenes.isNotEmpty()) {
+        presentation.beginTransfer(sessionKey)
+        focus.clearFocus(force = true)
+    }
     if (projection.scenes.isEmpty()) {
         Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             VizRenderer(session, sendingDisabled, presentation, sessionKey, interactive = true, onMessage = onMessage)
@@ -46,9 +48,10 @@ internal fun VizFullscreenContent(
     val scene = projection.scenes.firstOrNull { it.values["id"]?.str() == panel.sceneId }
         ?: projection.scenes[panel.sceneIndex.coerceIn(0, projection.scenes.lastIndex)]
     val identity = checkNotNull(scene.values["id"]?.str())
+    val sceneIndex = projection.scenes.indexOf(scene)
     SideEffect {
-        panel.sceneId = identity
-        panel.sceneIndex = projection.scenes.indexOf(scene)
+        if (panel.sceneId != identity) panel.sceneId = identity
+        if (panel.sceneIndex != sceneIndex) panel.sceneIndex = sceneIndex
     }
     val viewport = presentation.viewport(sessionKey, identity)
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }

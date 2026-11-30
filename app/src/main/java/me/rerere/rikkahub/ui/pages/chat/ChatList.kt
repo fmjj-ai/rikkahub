@@ -110,6 +110,13 @@ private const val TAG = "ChatList"
 private const val LoadingIndicatorKey = "LoadingIndicator"
 private const val ScrollBottomKey = "ScrollBottomKey"
 
+private data class ChatLayoutSnapshot(
+    val totalItemsCount: Int,
+    val canScrollForward: Boolean,
+    val tailKey: Any?,
+    val tailEnd: Int,
+)
+
 @Composable
 internal fun ChatList(
     innerPadding: PaddingValues,
@@ -276,13 +283,17 @@ private fun ChatListNormal(
             .associateBy { it.id }
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
-    val itemKeys = buildList<String?> {
-        conversation.messageNodes.forEach { add(it.id.toString()) }
-        if (!loading && assistant?.allowConversationSystemPrompt == true && onConversationSystemPromptChange != null) {
-            add("ConversationSystemPrompt")
+    val hasSystemPromptItem =
+        !loading && assistant?.allowConversationSystemPrompt == true && onConversationSystemPromptChange != null
+    val itemKeys = remember(conversation.messageNodes, loading, hasSystemPromptItem) {
+        buildList<String?> {
+            conversation.messageNodes.forEach { add(it.id.toString()) }
+            if (hasSystemPromptItem) {
+                add("ConversationSystemPrompt")
+            }
+            if (loading) add(LoadingIndicatorKey)
+            add(ChatScrollController.ScrollTailKey)
         }
-        if (loading) add(LoadingIndicatorKey)
-        add(ChatScrollController.ScrollTailKey)
     }
 
     androidx.compose.runtime.SideEffect {
@@ -293,12 +304,21 @@ private fun ChatListNormal(
     LaunchedEffect(scrollController, state) {
         val controller = scrollController ?: return@LaunchedEffect
         snapshotFlow {
-            Triple(
-                state.layoutInfo.visibleItemsInfo.map { it.key to (it.offset to it.size) },
-                state.layoutInfo.totalItemsCount,
-                state.canScrollForward,
-            )
-        }.collect { controller.onLayoutChanged() }
+            if (!controller.shouldObserveLayout) {
+                null
+            } else {
+                val layoutInfo = state.layoutInfo
+                val tail = layoutInfo.visibleItemsInfo.lastOrNull()
+                ChatLayoutSnapshot(
+                    totalItemsCount = layoutInfo.totalItemsCount,
+                    canScrollForward = state.canScrollForward,
+                    tailKey = tail?.key,
+                    tailEnd = tail?.let { it.offset + it.size } ?: 0,
+                )
+            }
+        }.collect { snapshot ->
+            if (snapshot != null) controller.onLayoutChanged()
+        }
     }
 
     Box(
@@ -516,17 +536,19 @@ private fun ChatListNormal(
                 }
             }
 
-            // 导出对话框
-            ChatExportSheet(
-                visible = showExportSheet,
-                onDismissRequest = {
-                    showExportSheet = false
-                    selectedItems.clear()
-                },
-                conversation = conversation,
-                selectedMessages = conversation.messageNodes.filter { it.id in selectedItems }
-                    .map { it.currentMessage }
-            )
+            // 导出对话框（仅在展开时计算已选消息并挂载）
+            if (showExportSheet) {
+                ChatExportSheet(
+                    visible = true,
+                    onDismissRequest = {
+                        showExportSheet = false
+                        selectedItems.clear()
+                    },
+                    conversation = conversation,
+                    selectedMessages = conversation.messageNodes.filter { it.id in selectedItems }
+                        .map { it.currentMessage }
+                )
+            }
 
             val captureProgress = LocalScrollCaptureInProgress.current
 

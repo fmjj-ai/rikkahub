@@ -171,14 +171,6 @@ private fun ProviderSetting.mergeProtocol(): ProviderProtocol? = when (this) {
     is ProviderSetting.Claude -> ProviderProtocol.CLAUDE
 }
 
-private fun ProviderSetting.mergeApiKey(): String = when (this) {
-    is ProviderSetting.Account -> ""
-    is ProviderSetting.OpenAI -> apiKey
-    is ProviderSetting.Google -> apiKey
-    is ProviderSetting.Claude -> apiKey
-    is ProviderSetting.MultiProtocol -> ""
-}
-
 private fun ProviderSetting.normalizedFor(parent: ProviderSetting.MultiProtocol): ProviderSetting = when (this) {
     is ProviderSetting.Account -> error("账号提供商不参与协议合并")
     is ProviderSetting.OpenAI -> copy(

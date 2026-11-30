@@ -41,10 +41,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.highlight.HighlightText
 import me.rerere.hugeicons.HugeIcons
@@ -168,7 +165,7 @@ object SearchWebToolUI : ToolUIRenderer {
     )
 
     private fun items(context: ToolUIContext): List<JsonElement> =
-        context.content?.jsonObjectOrNull?.get("items")?.jsonArray ?: emptyList()
+        (context.content?.jsonObjectOrNull?.get("items") as? JsonArray) ?: emptyList()
 
     override fun hasSummary(context: ToolUIContext): Boolean =
         context.content.getStringContent("answer") != null || items(context).isNotEmpty()
@@ -671,11 +668,12 @@ private fun SearchWebPreview(
     content: JsonElement,
 ) {
     val context = LocalContext.current
-    val items = content.jsonObject["items"]?.jsonArray ?: emptyList()
+    val contentObj = content.jsonObjectOrNull
+    val items = (contentObj?.get("items") as? JsonArray) ?: emptyList()
     val answer = content.getStringContent("answer")
     val query = arguments.getStringContent("query") ?: ""
-    val images = content.jsonObject["images"]?.jsonArray
-        ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+    val images = (contentObj?.get("images") as? JsonArray)
+        ?.mapNotNull { it.jsonPrimitiveOrNull?.contentOrNull }
         ?.filter { it.isNotBlank() }
         ?: emptyList()
 
@@ -784,7 +782,7 @@ private fun SearchWebPreview(
 
 @Composable
 private fun ScrapeWebPreview(content: JsonElement) {
-    val urls = content.jsonObject["urls"]?.jsonArray ?: emptyList()
+    val urls = (content.jsonObjectOrNull?.get("urls") as? JsonArray) ?: emptyList()
 
     LazyColumn(
         modifier = Modifier
@@ -802,20 +800,20 @@ private fun ScrapeWebPreview(content: JsonElement) {
         }
 
         items(urls) { url ->
-            val urlObject = url.jsonObject
+            val urlObject = url.jsonObjectOrNull
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = urlObject["url"]?.jsonPrimitive?.content ?: "",
+                    text = urlObject?.get("url")?.jsonPrimitiveOrNull?.contentOrNull ?: "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Card {
                     MarkdownBlock(
-                        content = urlObject["content"]?.jsonPrimitive?.content ?: "",
+                        content = urlObject?.get("content")?.jsonPrimitiveOrNull?.contentOrNull ?: "",
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(8.dp)

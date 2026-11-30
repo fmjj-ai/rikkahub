@@ -113,11 +113,20 @@ private fun NumberInput(
         if (!focused && !dirty) draft = number.displayText()
     }
     fun saveDraft() {
-        presentation.saveNumberDraft(
-            sessionKey,
-            nodeId,
-            VizNumberDraft(draft, focused, dirty, issue, session.resetRevision),
-        )
+        val existing = presentation.numberDraft(sessionKey, nodeId)
+        if (existing == null ||
+            existing.text != draft ||
+            existing.focused != focused ||
+            existing.dirty != dirty ||
+            existing.issue != issue ||
+            existing.resetRevision != session.resetRevision
+        ) {
+            presentation.saveNumberDraft(
+                sessionKey,
+                nodeId,
+                VizNumberDraft(draft, focused, dirty, issue, session.resetRevision),
+            )
+        }
     }
     SideEffect { saveDraft() }
     fun commit() {

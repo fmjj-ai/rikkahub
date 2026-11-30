@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import me.rerere.common.http.awaitText
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -100,22 +101,19 @@ class ServiceAccountTokenProvider(
             .header("Content-Type", "application/x-www-form-urlencoded")
             .build()
 
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val body = resp.body.string()
-                throw IllegalStateException("Token endpoint ${resp.code}: $body")
-            }
-            val body = resp.body.string()
-            val tokenResp = json.decodeFromString(TokenResponse.serializer(), body)
-            val accessToken = tokenResp.accessToken ?: error("No access_token in response")
-
-            // Cache the token with expiration time
-            val expiresIn = tokenResp.expiresIn ?: 3600 // Default 1 hour if not provided
-            val expiresAt = now + expiresIn
-            tokenCache[cacheKey] = CachedToken(accessToken, expiresAt)
-
-            accessToken
+        val resp = http.newCall(req).awaitText()
+        if (!resp.isSuccessful) {
+            throw IllegalStateException("Token endpoint ${resp.code}: ${resp.body}")
         }
+        val tokenResp = json.decodeFromString(TokenResponse.serializer(), resp.body)
+        val accessToken = tokenResp.accessToken ?: error("No access_token in response")
+
+        // Cache the token with expiration time
+        val expiresIn = tokenResp.expiresIn ?: 3600 // Default 1 hour if not provided
+        val expiresAt = now + expiresIn
+        tokenCache[cacheKey] = CachedToken(accessToken, expiresAt)
+
+        accessToken
     }
 
     @Serializable

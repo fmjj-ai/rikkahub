@@ -105,7 +105,7 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
                 customBody = model.customBodies,
             ),
         )
-        val content = result.choices[0].message?.toText() ?: "[ERROR, OCR failed]"
+        val content = result.choices.firstOrNull()?.message?.toText() ?: "[ERROR, OCR failed]"
         Log.i(TAG, "performOcr: $content")
         val ocrResult = """
             <image_file_ocr>
@@ -118,6 +118,7 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
         cache.put(part.url, ocrResult)
         return ocrResult
     }.getOrElse {
+        if (it is kotlinx.coroutines.CancellationException) throw it
         "[ERROR, OCR failed: $it]"
     }
 }

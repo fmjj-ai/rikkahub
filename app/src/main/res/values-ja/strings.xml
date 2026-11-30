@@ -919,7 +919,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="setting_provider_page_qr_decode_failed">QRコードの解析に失敗しました：%s</string>
   <string name="setting_provider_page_reasoning">推論</string>
   <string name="setting_provider_page_response_api">Response API</string>
-  <string name="setting_provider_page_response_api_warning">Response APIはOpenAIの次世代APIです。ほとんどのプロバイダーはサポートしていません。これが何かわからない場合は、有効にしないでください。</string>
+  <string name="setting_provider_page_response_api_warning">Chat Completions API は旧式であり、新しい GPT モデルでは十分にサポートされない場合があります。Response API の使用を推奨します。</string>
   <string name="setting_provider_page_save">保存</string>
   <string name="setting_provider_page_save_success">保存に成功しました</string>
   <string name="setting_provider_page_scan_error">エラー: %s</string>

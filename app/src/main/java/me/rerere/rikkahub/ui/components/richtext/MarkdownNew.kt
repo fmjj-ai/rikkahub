@@ -1,30 +1,23 @@
 package me.rerere.rikkahub.ui.components.richtext
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,14 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -62,8 +53,6 @@ import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
 import androidx.core.graphics.toColorInt
-import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.ui.components.table.DataTable
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
@@ -72,6 +61,9 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+
+private val UNITLESS_LINE_HEIGHT_REGEX = Regex("[0-9]*\\.?[0-9]+")
+private val WHITESPACE_REGEX = Regex("\\s+")
 
 
 // ---- Main composable ----
@@ -199,7 +191,7 @@ private fun HtmlBlockElement(
         "span" -> {
             // Block-level math span emitted directly into body
             if (element.hasClass("math") && element.attr("inline") != "true") {
-                HtmlMathBlock(formula = element.text())
+                MarkdownMathBlock(formula = element.text())
             } else {
                 HtmlInlineGroup(nodes = listOf(element), onClickCitation = onClickCitation)
             }
@@ -260,9 +252,14 @@ private fun HtmlParagraphContent(
     density: Density,
     modifier: Modifier = Modifier,
 ) {
-    val hasImages = element.select("img").isNotEmpty()
-    // A span.math with inline != "true" is a block math element
-    val hasBlockMath = element.select("span.math").any { it.attr("inline") != "true" }
+    val (hasImages, hasBlockMath, hasInlineMath) = remember(element) {
+        val imgPresent = element.selectFirst("img") != null
+        val mathSpans = element.select("span.math")
+        // A span.math with inline != "true" is a block math element
+        val blockMath = mathSpans.any { it.attr("inline") != "true" }
+        val inlineMath = mathSpans.any { it.attr("inline") == "true" }
+        Triple(imgPresent, blockMath, inlineMath)
+    }
 
     if (hasImages || hasBlockMath) {
         // Mixed block content: render children individually in a FlowRow
@@ -278,14 +275,15 @@ private fun HtmlParagraphContent(
     }
 
     val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
-    val hasInlineMath = element.select("span.math").any { it.attr("inline") == "true" }
     val colorScheme = MaterialTheme.colorScheme
+    val contentColor = LocalContentColor.current
     val textStyle = LocalTextStyle.current
 
     val (annotatedString, inlineContents) = remember(
         element,
         enableLatexRendering,
         colorScheme,
+        contentColor,
         density,
         textStyle,
         onClickCitation,
@@ -296,6 +294,7 @@ private fun HtmlParagraphContent(
                 appendHtmlInlineNode(
                     node = child,
                     colorScheme = colorScheme,
+                    contentColor = contentColor,
                     inlineContents = contents,
                     density = density,
                     style = textStyle,
@@ -372,9 +371,11 @@ private fun HtmlListItem(
     onClickCitation: (String) -> Unit,
     level: Int,
 ) {
-    val isTaskItem = item.hasClass("task-list-item")
-    val checkboxInput = item.selectFirst("input[type=checkbox]")
-    val isChecked = checkboxInput?.hasAttr("checked") == true
+    val (isTaskItem, checkboxInput, isChecked) = remember(item) {
+        val task = item.hasClass("task-list-item")
+        val input = if (task) item.selectFirst("input[type=checkbox]") else null
+        Triple(task, input, input?.hasAttr("checked") == true)
+    }
 
     HtmlStyledElement(element = item) {
         Column {
@@ -383,27 +384,10 @@ private fun HtmlListItem(
                 modifier = Modifier.padding(vertical = 2.dp),
             ) {
                 if (isTaskItem && checkboxInput != null) {
-                    // Checkbox indicator
-                    Surface(
-                        shape = RoundedCornerShape(2.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                    MarkdownTaskCheckbox(
+                        checked = isChecked,
                         modifier = Modifier.padding(end = 4.dp, top = 2.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .padding(2.dp)
-                                .size(LocalTextStyle.current.fontSize.toDp() * 0.8f),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isChecked) {
-                                Icon(
-                                    imageVector = HugeIcons.Tick01,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
+                    )
                 } else {
                     Text(
                         text = bulletText,
@@ -469,18 +453,10 @@ private fun HtmlCodeBlock(element: Element) {
         ?.find { it.startsWith("language-") }
         ?.removePrefix("language-")
         ?: "plaintext"
-    val code = codeElement?.wholeText()?.trimEnd('\n') ?: element.wholeText().trimEnd('\n')
 
-    LocalOverflowVizFences.current[language]?.let {
-        VisualizationQuotaNotice(it)
-        return
-    }
-    val fence = LocalPreparedVizFences.current[language]
-    val renderer = LocalVizFenceRenderer.current
-    if (fence != null && renderer != null) {
-        androidx.compose.runtime.key(fence.ordinal) { renderer(fence) }
-        return
-    }
+    if (renderVisualizationFenceSlot(language)) return
+
+    val code = codeElement?.wholeText()?.trimEnd('\n') ?: element.wholeText().trimEnd('\n')
 
     HighlightCodeBlock(
         code = code,
@@ -494,41 +470,8 @@ private fun HtmlCodeBlock(element: Element) {
 
 @Composable
 private fun HtmlBlockquote(element: Element, onClickCitation: (String) -> Unit) {
-    ProvideTextStyle(LocalTextStyle.current.copy(fontStyle = FontStyle.Italic)) {
-        val borderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-        val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
-        Column(
-            modifier = Modifier
-                .drawWithContent {
-                    drawContent()
-                    drawRect(color = bgColor, size = size)
-                    drawRect(color = borderColor, size = Size(10f, size.height))
-                }
-                .padding(8.dp),
-        ) {
-            element.childNodes().fastForEach { HtmlBodyNode(it, onClickCitation) }
-        }
-    }
-}
-
-@Composable
-private fun HtmlMathBlock(formula: String) {
-    val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
-    if (enableLatexRendering) {
-        MathBlock(
-            latex = formula,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-        )
-    } else {
-        Text(
-            text = formula,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-        )
+    MarkdownBlockQuote {
+        element.childNodes().fastForEach { HtmlBodyNode(it, onClickCitation) }
     }
 }
 
@@ -580,7 +523,6 @@ private fun HtmlTable(element: Element, onClickCitation: (String) -> Unit) {
 
 @Composable
 private fun HtmlDetails(element: Element, onClickCitation: (String) -> Unit) {
-    // Delegate to the existing SimpleHtmlBlock details renderer via a mini-document
     val summaryElement = element.children().find { it.tagName().lowercase() == "summary" }
     val summaryText = summaryElement?.text() ?: "Details"
 
@@ -645,6 +587,7 @@ private fun HtmlProgress(element: Element) {
 private fun HtmlInlineGroup(nodes: List<Node>, onClickCitation: (String) -> Unit) {
     val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
     val colorScheme = MaterialTheme.colorScheme
+    val contentColor = LocalContentColor.current
     val textStyle = LocalTextStyle.current
     val density = LocalDensity.current
 
@@ -652,6 +595,7 @@ private fun HtmlInlineGroup(nodes: List<Node>, onClickCitation: (String) -> Unit
         nodes,
         enableLatexRendering,
         colorScheme,
+        contentColor,
         density,
         textStyle,
         onClickCitation,
@@ -662,6 +606,7 @@ private fun HtmlInlineGroup(nodes: List<Node>, onClickCitation: (String) -> Unit
                 appendHtmlInlineNode(
                     node = node,
                     colorScheme = colorScheme,
+                    contentColor = contentColor,
                     inlineContents = contents,
                     density = density,
                     style = textStyle,
@@ -711,7 +656,7 @@ private fun HtmlInlineAsComposable(node: Node, onClickCitation: (String) -> Unit
                 }
 
                 tag == "span" && node.hasClass("math") && node.attr("inline") != "true" -> {
-                    HtmlMathBlock(formula = node.text())
+                    MarkdownMathBlock(formula = node.text())
                 }
 
                 tag == "br" -> {
@@ -721,6 +666,7 @@ private fun HtmlInlineAsComposable(node: Node, onClickCitation: (String) -> Unit
                 else -> {
                     // Render as an inline text segment
                     val colorScheme = MaterialTheme.colorScheme
+                    val contentColor = LocalContentColor.current
                     val textStyle = LocalTextStyle.current
                     val density = LocalDensity.current
                     val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
@@ -728,6 +674,7 @@ private fun HtmlInlineAsComposable(node: Node, onClickCitation: (String) -> Unit
                         node,
                         enableLatexRendering,
                         colorScheme,
+                        contentColor,
                         density,
                         textStyle,
                         onClickCitation,
@@ -737,6 +684,7 @@ private fun HtmlInlineAsComposable(node: Node, onClickCitation: (String) -> Unit
                             appendHtmlInlineElement(
                                 element = node,
                                 colorScheme = colorScheme,
+                                contentColor = contentColor,
                                 inlineContents = contents,
                                 density = density,
                                 style = textStyle,
@@ -757,7 +705,8 @@ private fun HtmlInlineAsComposable(node: Node, onClickCitation: (String) -> Unit
 
 private fun AnnotatedString.Builder.appendHtmlInlineNode(
     node: Node,
-    colorScheme: androidx.compose.material3.ColorScheme,
+    colorScheme: ColorScheme,
+    contentColor: Color,
     inlineContents: MutableMap<String, InlineTextContent>,
     density: Density,
     style: TextStyle,
@@ -769,6 +718,7 @@ private fun AnnotatedString.Builder.appendHtmlInlineNode(
         is Element -> appendHtmlInlineElement(
             element = node,
             colorScheme = colorScheme,
+            contentColor = contentColor,
             inlineContents = inlineContents,
             density = density,
             style = style,
@@ -780,7 +730,8 @@ private fun AnnotatedString.Builder.appendHtmlInlineNode(
 
 private fun AnnotatedString.Builder.appendHtmlInlineElement(
     element: Element,
-    colorScheme: androidx.compose.material3.ColorScheme,
+    colorScheme: ColorScheme,
+    contentColor: Color,
     inlineContents: MutableMap<String, InlineTextContent>,
     density: Density,
     style: TextStyle,
@@ -799,6 +750,7 @@ private fun AnnotatedString.Builder.appendHtmlInlineElement(
         appendHtmlInlineNode(
             node = it,
             colorScheme = colorScheme,
+            contentColor = contentColor,
             inlineContents = inlineContents,
             density = density,
             style = inheritedStyle,
@@ -847,43 +799,13 @@ private fun AnnotatedString.Builder.appendHtmlInlineElement(
             when {
                 text.startsWith("citation,") -> {
                     // Citation link: [citation,domain](id)
-                    val domain = text.substringAfter("citation,")
-                    val id = href
-                    if (id.length == 6) {
-                        inlineContents.putIfAbsent(
-                            "citation:$id",
-                            InlineTextContent(
-                                placeholder = Placeholder(
-                                    width = (domain.length * 7).sp,
-                                    height = 1.em,
-                                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
-                                ),
-                                children = {
-                                    Box(
-                                        modifier = Modifier
-                                            .clickable { onClickCitation(id.trim()) }
-                                            .fillMaxSize()
-                                            .clip(CircleShape)
-                                            .background(colorScheme.tertiaryContainer.copy(0.2f)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = domain,
-                                            modifier = Modifier.wrapContentSize(),
-                                            style = TextStyle(
-                                                fontSize = 10.sp,
-                                                lineHeight = 10.sp,
-                                                fontFamily = JetbrainsMono,
-                                                color = colorScheme.onTertiaryContainer,
-                                                fontWeight = FontWeight.Thin,
-                                            ),
-                                        )
-                                    }
-                                },
-                            ),
-                        )
-                        appendInlineContent("citation:$id")
-                    }
+                    appendCitationCapsule(
+                        domain = text.substringAfter("citation,"),
+                        id = href,
+                        inlineContents = inlineContents,
+                        colorScheme = colorScheme,
+                        onClickCitation = onClickCitation,
+                    )
                 }
 
                 href.isNotEmpty() -> {
@@ -906,24 +828,15 @@ private fun AnnotatedString.Builder.appendHtmlInlineElement(
             if (element.hasClass("math") && element.attr("inline") == "true") {
                 val formula = element.text()
                 if (enableLatexRendering) {
-                    appendInlineContent(formula, "[Latex]")
-                    val (width, height) = with(density) {
-                        assumeLatexSize(latex = formula, fontSize = style.fontSize.toPx()).let {
-                            it.width().toSp() to it.height().toSp()
-                        }
-                    }
-                    inlineContents.putIfAbsent(
-                        formula,
-                        InlineTextContent(
-                            placeholder = Placeholder(
-                                width = width,
-                                height = height,
-                                placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
-                            ),
-                            children = {
-                                MathInline(latex = formula, modifier = Modifier, fontSize = style.fontSize)
-                            },
-                        ),
+                    val fontSizePx = with(density) { style.fontSize.toPx() }
+                    val colorArgb = style.color.takeOrElse { contentColor }.toArgb()
+                    appendSingleInlineLatex(
+                        formula = formula,
+                        fontSizePx = fontSizePx,
+                        colorArgb = colorArgb,
+                        backgroundArgb = style.background.toArgb(),
+                        density = density,
+                        inlineContents = inlineContents,
                     )
                 } else {
                     withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.95.em)) {
@@ -1001,22 +914,23 @@ private fun parseInlineSpanStyle(
     style: String,
     density: Density,
     baseFontSize: TextUnit,
-): SpanStyle? {
-    val properties = parseCssDeclarations(style)
+): SpanStyle? = parseInlineSpanStyle(
+    properties = parseCssDeclarations(style),
+    density = density,
+    baseFontSize = baseFontSize,
+)
 
+private fun parseInlineSpanStyle(
+    properties: Map<String, String>,
+    density: Density,
+    baseFontSize: TextUnit,
+): SpanStyle? {
     var hasStyle = false
     var spanStyle = SpanStyle()
 
     properties["color"]?.let { value ->
         parseColor(value)?.let {
             spanStyle = spanStyle.merge(SpanStyle(color = it))
-            hasStyle = true
-        }
-    }
-
-    properties["background-color"]?.let { value ->
-        parseColor(value)?.let {
-            spanStyle = spanStyle.merge(SpanStyle(background = it))
             hasStyle = true
         }
     }
@@ -1090,7 +1004,7 @@ private fun parseBlockTextStyle(
     val properties = parseCssDeclarations(style)
 
     val inlineStyle = parseInlineSpanStyle(
-        style = style,
+        properties = properties,
         density = density,
         baseFontSize = baseTextStyle.fontSize,
     )
@@ -1242,7 +1156,7 @@ private fun parseLineHeight(
     val normalized = lineHeight.trim().lowercase()
     if (normalized.isEmpty()) return null
 
-    if (normalized.matches(Regex("[0-9]*\\.?[0-9]+"))) {
+    if (UNITLESS_LINE_HEIGHT_REGEX.matches(normalized)) {
         if (!baseFontSize.isSpecified) return null
         return when (baseFontSize.type) {
             TextUnitType.Sp -> (baseFontSize.value * normalized.toFloat()).sp
@@ -1409,7 +1323,7 @@ private fun parseFontStyle(fontStyle: String): FontStyle? {
 }
 
 private fun parseTextDecoration(textDecoration: String): TextDecoration? {
-    val parts = textDecoration.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val parts = textDecoration.lowercase().split(WHITESPACE_REGEX).filter { it.isNotBlank() }
     if (parts.isEmpty()) return null
 
     val decorations = buildList {

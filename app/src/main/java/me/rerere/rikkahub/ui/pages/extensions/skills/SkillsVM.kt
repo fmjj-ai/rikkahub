@@ -5,11 +5,14 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.LinkedHashMap
 import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -20,6 +23,7 @@ import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.files.SkillMetadata
 import org.json.JSONArray
 import kotlin.collections.iterator
+import kotlin.coroutines.coroutineContext
 
 class SkillsVM(
     private val skillManager: SkillManager,
@@ -77,6 +81,8 @@ class SkillsVM(
                 withContext(Dispatchers.Main) {
                     onResult(true, importedNames.joinToString())
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) { onResult(false, e.message ?: "未知错误") }
             }
@@ -93,9 +99,14 @@ class SkillsVM(
 
                 // Collect all files recursively via GitHub Contents API
                 val files = mutableListOf<Pair<String, String>>() // relativePath -> downloadUrl
-                val listed = listFilesRecursively(info.owner, info.repo, info.branch, info.path, info.path, files)
-                if (!listed) {
-                    withContext(Dispatchers.Main) { onResult(false, "读取 GitHub 目录失败") }
+                try {
+                    listFilesRecursively(info.owner, info.repo, info.branch, info.path, info.path, files)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        onResult(false, "读取 GitHub 目录失败：${e.message ?: "未知错误"}")
+                    }
                     return@launch
                 }
 
@@ -104,8 +115,14 @@ class SkillsVM(
                     return@launch
                 }
 
-                val skillMdContent = downloadText(skillMdEntry.second) ?: run {
-                    withContext(Dispatchers.Main) { onResult(false, "下载 SKILL.md 失败，请检查链接或网络") }
+                val skillMdContent = try {
+                    downloadText(skillMdEntry.second)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        onResult(false, "下载 SKILL.md 失败：${e.message ?: "请检查链接或网络"}")
+                    }
                     return@launch
                 }
 
@@ -117,10 +134,18 @@ class SkillsVM(
                 }
 
                 val fileContents = LinkedHashMap<String, String>()
+                fileContents["SKILL.md"] = skillMdContent
                 for ((relativePath, downloadUrl) in files) {
-                    val content = downloadText(downloadUrl)
-                    if (content == null) {
-                        withContext(Dispatchers.Main) { onResult(false, "下载文件失败：$relativePath") }
+                    ensureActive()
+                    if (relativePath == "SKILL.md") continue
+                    val content = try {
+                        downloadText(downloadUrl)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            onResult(false, "下载文件失败 ($relativePath)：${e.message ?: "未知错误"}")
+                        }
                         return@launch
                     }
                     fileContents[relativePath] = content
@@ -134,6 +159,8 @@ class SkillsVM(
 
                 _skills.value = skillManager.listSkills()
                 withContext(Dispatchers.Main) { onResult(true, name) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) { onResult(false, e.message ?: "未知错误") }
@@ -257,16 +284,17 @@ class SkillsVM(
         return values.indices.all { index -> (this[index].toInt() and 0xFF) == values[index] }
     }
 
-    private fun listFilesRecursively(
+    private suspend fun listFilesRecursively(
         owner: String,
         repo: String,
         branch: String,
         dirPath: String,
         basePath: String,
         result: MutableList<Pair<String, String>>,
-    ): Boolean {
+    ) {
+        coroutineContext.ensureActive()
         val apiUrl = "https://api.github.com/repos/$owner/$repo/contents/$dirPath?ref=$branch"
-        val json = downloadText(apiUrl) ?: return false
+        val json = downloadText(apiUrl)
         val array = JSONArray(json)
         for (i in 0 until array.length()) {
             val item = array.getJSONObject(i)
@@ -276,17 +304,15 @@ class SkillsVM(
             when (type) {
                 "file" -> {
                     val downloadUrl = item.optString("download_url").takeIf { it.isNotBlank() }
-                        ?: return false
+                        ?: throw IOException("缺少文件下载链接：$relativePath")
                     result.add(relativePath to downloadUrl)
                 }
 
                 "dir" -> {
-                    val ok = listFilesRecursively(owner, repo, branch, itemPath, basePath, result)
-                    if (!ok) return false
+                    listFilesRecursively(owner, repo, branch, itemPath, basePath, result)
                 }
             }
         }
-        return true
     }
 
     private data class GitHubRepoInfo(
@@ -310,14 +336,29 @@ class SkillsVM(
         return GitHubRepoInfo(owner, repo, branch, subPath)
     }
 
-    private fun downloadText(url: String): String? {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 30_000
-        connection.setRequestProperty("Accept", "application/vnd.github+json")
+    private fun downloadText(url: String): String {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+            setRequestProperty("Accept", "application/vnd.github+json")
+        }
         return try {
-            if (connection.responseCode == 200) connection.inputStream.bufferedReader().readText()
-            else null
+            val responseCode = connection.responseCode
+            if (responseCode != HttpURLConnection.HTTP_OK) {
+                val errorBody = connection.errorStream
+                    ?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }
+                    ?.take(200)
+                    ?.takeIf { it.isNotBlank() }
+                val detail = listOfNotNull(
+                    "HTTP $responseCode",
+                    connection.responseMessage?.takeIf { it.isNotBlank() },
+                    errorBody,
+                ).joinToString(" - ")
+                throw IOException(detail)
+            }
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             connection.disconnect()
         }

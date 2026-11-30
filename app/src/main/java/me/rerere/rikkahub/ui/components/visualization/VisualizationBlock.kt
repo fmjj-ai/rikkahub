@@ -50,7 +50,6 @@ internal fun VisualizationBlock(
     var sending by remember(sessionKey) { mutableStateOf(false) }
     var sendError by remember(sessionKey) { mutableStateOf<String?>(null) }
     var archive by remember(sessionKey) { mutableStateOf<VizDiagnosticArchive?>(null) }
-    var diagnosticBusy by remember(sessionKey) { mutableStateOf(false) }
     var cardHeight by remember(sessionKey) { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -58,6 +57,7 @@ internal fun VisualizationBlock(
     val focus = LocalFocusManager.current
     val latestFence by rememberUpdatedState(fence)
     val latestLoading by rememberUpdatedState(loading)
+    val diagnosticRunner = rememberVizDiagnosticRunner(store, sessionKey, messageId, fence.code)
     val expanded = presentation.active?.sessionKey == sessionKey
     LaunchedEffect(presentation, sessionKey, messageId) {
         presentation.bindSession(sessionKey, messageId)
@@ -73,34 +73,6 @@ internal fun VisualizationBlock(
         }
     }
     val session = result?.session
-
-    fun copyDiagnostics() {
-        if (diagnosticBusy) return
-        diagnosticBusy = true
-        scope.launch {
-            try {
-                val snapshot = store.diagnosticSnapshot(sessionKey, messageId, latestFence.code)
-                val text = snapshot?.let { diagnosticReport(it.items, it.count, it.fallbackError) }
-                if (text != null) actions?.copy?.invoke(text)
-            } finally {
-                diagnosticBusy = false
-            }
-        }
-    }
-
-    fun fillDiagnostics() {
-        if (diagnosticBusy) return
-        diagnosticBusy = true
-        scope.launch {
-            try {
-                val snapshot = store.diagnosticSnapshot(sessionKey, messageId, latestFence.code)
-                val text = snapshot?.let { diagnosticReport(it.items, it.count, it.fallbackError) }
-                if (text != null) actions?.fill?.invoke(text)
-            } finally {
-                diagnosticBusy = false
-            }
-        }
-    }
 
     LaunchedEffect(sessionKey, result, showDiagnostics) {
         archive = if (showDiagnostics) store.diagnosticSnapshot(sessionKey, messageId, latestFence.code) else null
@@ -201,11 +173,11 @@ internal fun VisualizationBlock(
                             if ((result?.diagnosticCount ?: 0) > 0 || result?.error != null) {
                                 DropdownMenuItem(text = { Text("复制诊断") }, onClick = {
                                     menu = false
-                                    copyDiagnostics()
+                                    diagnosticRunner.run(actions?.copy)
                                 })
                                 DropdownMenuItem(text = { Text("填入输入框") }, onClick = {
                                     menu = false
-                                    fillDiagnostics()
+                                    diagnosticRunner.run(actions?.fill)
                                 })
                             }
                         }
@@ -231,10 +203,10 @@ internal fun VisualizationBlock(
                 }
                 if ((result?.diagnosticCount ?: 0) > 0 || result?.error != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { copyDiagnostics() }, enabled = !diagnosticBusy) {
+                        TextButton(onClick = { diagnosticRunner.run(actions?.copy) }, enabled = !diagnosticRunner.busy) {
                             Text("复制诊断")
                         }
-                        TextButton(onClick = { fillDiagnostics() }, enabled = !diagnosticBusy) {
+                        TextButton(onClick = { diagnosticRunner.run(actions?.fill) }, enabled = !diagnosticRunner.busy) {
                             Text("填入输入框")
                         }
                     }

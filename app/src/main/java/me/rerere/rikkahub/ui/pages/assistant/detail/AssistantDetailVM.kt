@@ -1,9 +1,5 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
-import me.rerere.rikkahub.data.datastore.cleanupAssistantTags
-import me.rerere.rikkahub.data.datastore.updateAssistantTags
-import me.rerere.rikkahub.data.datastore.updateAssistant
-import android.util.Log
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,19 +14,19 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.cleanupAssistantTags
+import me.rerere.rikkahub.data.datastore.updateAssistant
+import me.rerere.rikkahub.data.datastore.updateAssistantTags
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.files.SkillMetadata
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemory
-import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import kotlin.uuid.Uuid
-
-private const val TAG = "AssistantDetailVM"
 
 class AssistantDetailVM(
     private val id: String,
@@ -51,14 +47,15 @@ class AssistantDetailVM(
         }
     }
 
-    val settings: StateFlow<Settings> =
-        settingsStore.settingsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, Settings.dummy())
+    val settings: StateFlow<Settings> = settingsStore.settingsFlow
 
     val mcpServerConfigs = settingsStore
-        .settingsFlow.map { settings ->
-            settings.mcpServers
-        }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+        .settingsFlow
+        .map { settings -> settings.mcpServers }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = settingsStore.settingsFlow.value.mcpServers,
         )
 
     val assistant: StateFlow<Assistant> = settingsStore
@@ -66,7 +63,7 @@ class AssistantDetailVM(
         .map { settings -> resolveDetailAssistant(settings, assistantId) }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.Eagerly,
+            started = SharingStarted.WhileSubscribed(5000),
             initialValue = resolveDetailAssistant(settingsStore.settingsFlow.value, assistantId),
         )
 
@@ -79,30 +76,34 @@ class AssistantDetailVM(
             }
         }
         .stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList(),
         )
 
     val providers = settingsStore
         .settingsFlow
-        .map { settings ->
-            settings.providers
-        }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+        .map { settings -> settings.providers }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = settingsStore.settingsFlow.value.providers,
         )
 
     val tags = settingsStore
         .settingsFlow
-        .map { settings ->
-            settings.assistantTags
-        }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+        .map { settings -> settings.assistantTags }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = settingsStore.settingsFlow.value.assistantTags,
         )
 
     val workspaces: StateFlow<List<WorkspaceEntity>> = workspaceRepository
         .listFlow()
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.Eagerly,
+            started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList(),
         )
 
@@ -127,7 +128,8 @@ class AssistantDetailVM(
 
     fun addMemory(memory: AssistantMemory) {
         viewModelScope.launch {
-            val memoryAssistantId = if (assistant.value.useGlobalMemory) {
+            val useGlobalMemory = resolveDetailAssistant(settingsStore.settingsFlow.value, assistantId).useGlobalMemory
+            val memoryAssistantId = if (useGlobalMemory) {
                 MemoryRepository.GLOBAL_MEMORY_ID
             } else {
                 assistantId.toString()
@@ -150,10 +152,6 @@ class AssistantDetailVM(
             memoryRepository.deleteMemory(id = memory.id)
         }
     }
-
-
-
-
 }
 
 /** 首帧优先复用内存配置；缺失时仍保留路由 ID，避免共享头像 key 随机变化。 */

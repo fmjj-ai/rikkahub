@@ -1,14 +1,18 @@
 package me.rerere.ai.provider.providers
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -40,6 +44,15 @@ class GoogleProviderMessageTest {
         )
         method.isAccessible = true
         return method.invoke(provider, messages) as JsonArray
+    }
+
+    private fun invokeParseMessagePart(jsonObject: JsonObject): UIMessagePart {
+        val method = GoogleProvider::class.java.getDeclaredMethod(
+            "parseMessagePart",
+            JsonObject::class.java
+        )
+        method.isAccessible = true
+        return method.invoke(provider, jsonObject) as UIMessagePart
     }
 
     @Test
@@ -143,7 +156,7 @@ class GoogleProviderMessageTest {
     }
 
     @Test
-    fun `reasoning parts should have thought flag set to true`() {
+    fun `reasoning parts should be omitted from request contents while preserving response text`() {
         val assistantMessage = UIMessage(
             role = MessageRole.ASSISTANT,
             parts = listOf(
@@ -169,17 +182,31 @@ class GoogleProviderMessageTest {
         val parts = modelMsg!!["parts"]?.jsonArray
         assertTrue("Parts should not be null", parts != null)
 
-        // Find text part with thought:true (reasoning is converted to text with thought flag)
-        // Note: The implementation may vary - check for thought flag in text parts
         val textParts = parts!!.filter { it.jsonObject.containsKey("text") }
-        assertTrue("Should have text parts", textParts.isNotEmpty())
+        assertEquals("Should only upload non-thought response text part", 1, textParts.size)
+        assertEquals("Here is my response", textParts[0].jsonObject["text"]?.jsonPrimitive?.content)
 
-        // Verify we have both regular text and thought text
         val hasThoughtPart = textParts.any {
             it.jsonObject["thought"]?.jsonPrimitive?.content == "true" ||
             it.jsonObject["thought"]?.toString() == "true"
         }
-        // Note: If reasoning is handled differently, adjust this assertion
+        assertFalse("Google buildContents omits Reasoning parts instead of uploading thought:true", hasThoughtPart)
+    }
+
+    @Test
+    fun `thought flag true in response part should parse as Reasoning`() {
+        val thoughtPart = invokeParseMessagePart(buildJsonObject {
+            put("text", "Let me think about this...")
+            put("thought", true)
+        })
+        assertTrue("Should parse thought:true part as Reasoning", thoughtPart is UIMessagePart.Reasoning)
+        assertEquals("Let me think about this...", (thoughtPart as UIMessagePart.Reasoning).reasoning)
+
+        val regularPart = invokeParseMessagePart(buildJsonObject {
+            put("text", "Here is my response")
+        })
+        assertTrue("Should parse regular part as Text", regularPart is UIMessagePart.Text)
+        assertEquals("Here is my response", (regularPart as UIMessagePart.Text).text)
     }
 
     @Test

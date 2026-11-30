@@ -6,8 +6,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -496,7 +501,7 @@ private fun StepASRConfiguration(
         label = { Text(stringResource(R.string.setting_asr_configure_step_itn)) },
         description = { Text(stringResource(R.string.setting_asr_configure_step_itn_desc)) }
     ) {
-        androidx.compose.material3.Switch(
+        Switch(
             checked = setting.enableItn,
             onCheckedChange = { onValueChange(setting.copy(enableItn = it)) }
         )
@@ -506,10 +511,14 @@ private fun StepASRConfiguration(
         label = { Text(stringResource(R.string.setting_asr_configure_step_timestamp)) },
         description = { Text(stringResource(R.string.setting_asr_configure_step_timestamp_desc)) }
     ) {
-        androidx.compose.material3.Switch(
+        Switch(
             checked = setting.enableTimestamp,
             onCheckedChange = { onValueChange(setting.copy(enableTimestamp = it)) }
         )
+    }
+
+    var hotwordsText by remember(setting.id) {
+        mutableStateOf(setting.hotwords.joinToString(", "))
     }
 
     FormItem(
@@ -518,8 +527,9 @@ private fun StepASRConfiguration(
     ) {
         OutlinedTextField(
             // 用逗号分隔展示, 输入时按逗号 split 回 List
-            value = setting.hotwords.joinToString(","),
+            value = hotwordsText,
             onValueChange = { text ->
+                hotwordsText = text
                 val list = text.split(",")
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }

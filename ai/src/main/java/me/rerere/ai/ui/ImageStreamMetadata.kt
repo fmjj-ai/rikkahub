@@ -1,6 +1,7 @@
 package me.rerere.ai.ui
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -18,7 +19,7 @@ val UIMessagePart.Image.streamImageId: String?
     get() = metadata?.get("rikkahub_image_id")?.jsonPrimitive?.contentOrNull
 
 val UIMessagePart.Image.isIncompleteStreamImage: Boolean
-    get() = streamImageId != null && metadata?.get("rikkahub_image_complete")?.jsonPrimitive?.contentOrNull != "true"
+    get() = streamImageId != null && metadata?.get("rikkahub_image_complete")?.jsonPrimitive?.booleanOrNull != true
 
 internal fun UIMessagePart.Image.acceptsSnapshot(next: UIMessagePart.Image): Boolean {
     if (!isIncompleteStreamImage) return false

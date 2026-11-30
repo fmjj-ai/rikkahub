@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,6 +93,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     ) }
                 toaster.show(importSuccessMsg, type = ToastType.Success)
             }.onFailure { error ->
+                if (error is CancellationException) throw error
                 toaster.show(importFailedMsg.format(error.message.orEmpty()), type = ToastType.Error)
             }
         }
@@ -467,14 +469,14 @@ private fun importCustomChatFontInternal(context: Context, uri: Uri): ImportedCh
             }
         } ?: error("Unable to open selected font")
 
-        runCatching {
+        try {
             Typeface.createFromFile(tempFile)
-        }.onFailure { error ->
+        } catch (error: Exception) {
             throw IllegalArgumentException(error.message ?: "Invalid font file", error)
         }
 
         replaceCustomChatFontInternal(fontDir, tempFile, targetFile)
-    } catch (error: Throwable) {
+    } catch (error: Exception) {
         tempFile.delete()
         throw error
     }
@@ -498,7 +500,7 @@ private fun replaceCustomChatFontInternal(fontDir: File, tempFile: File, targetF
         }
         check(tempFile.renameTo(targetFile)) { "Unable to save selected font" }
         backups.forEach { (_, backup) -> backup.delete() }
-    } catch (error: Throwable) {
+    } catch (error: Exception) {
         tempFile.delete()
         backups.forEach { (file, backup) ->
             if (!file.exists() && backup.exists()) {

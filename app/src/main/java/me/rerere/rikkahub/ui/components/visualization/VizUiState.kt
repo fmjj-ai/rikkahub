@@ -1,12 +1,19 @@
 package me.rerere.rikkahub.ui.components.visualization
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.visualization.VizFence
+import me.rerere.rikkahub.data.visualization.diagnosticReport
 
 /**
  * 卡片与全屏查看器轮流挂载同一个 renderer，交互草稿和视窗按来源保留，
@@ -163,6 +170,53 @@ internal data class VizDiagnosticActions(
     val copy: (String) -> Unit,
     val fill: (String) -> Unit,
 )
+
+@Stable
+internal class VizDiagnosticRunner internal constructor(
+    private val scope: CoroutineScope,
+    private val store: VizSessionStore,
+    private val sessionKey: String,
+    private val messageId: () -> String,
+    private val expectedSource: () -> String,
+) {
+    var busy by mutableStateOf(false)
+        private set
+
+    fun run(onReport: ((String) -> Unit)?) {
+        if (busy || onReport == null) return
+        busy = true
+        scope.launch {
+            try {
+                val snapshot = store.diagnosticSnapshot(sessionKey, messageId(), expectedSource())
+                val text = snapshot?.let { diagnosticReport(it.items, it.count, it.fallbackError) }
+                if (text != null) onReport(text)
+            } finally {
+                busy = false
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberVizDiagnosticRunner(
+    store: VizSessionStore,
+    sessionKey: String,
+    messageId: String,
+    expectedSource: String,
+): VizDiagnosticRunner {
+    val scope = rememberCoroutineScope()
+    val latestMessageId by rememberUpdatedState(messageId)
+    val latestExpectedSource by rememberUpdatedState(expectedSource)
+    return remember(sessionKey, store, scope) {
+        VizDiagnosticRunner(
+            scope = scope,
+            store = store,
+            sessionKey = sessionKey,
+            messageId = { latestMessageId },
+            expectedSource = { latestExpectedSource },
+        )
+    }
+}
 
 internal val LocalVizPresentation = staticCompositionLocalOf<VizPresentationState?> { null }
 internal val LocalVizDiagnosticActions = staticCompositionLocalOf<VizDiagnosticActions?> { null }

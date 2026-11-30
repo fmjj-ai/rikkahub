@@ -3,7 +3,6 @@ package me.rerere.rikkahub.ui.pages.setting
 import me.rerere.rikkahub.data.datastore.moveById
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Package01
-import me.rerere.hugeicons.stroke.Connect
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Refresh03
@@ -47,7 +46,6 @@ import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVertica
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MultiChoiceSegmentedButtonRow
@@ -90,7 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastFilter
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -104,16 +102,13 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderProtocol
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.account.preserveCredential
-import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.effectiveDefaultProtocol
 import me.rerere.ai.provider.isConfigured
 import me.rerere.ai.provider.toMultiProtocol
 import me.rerere.ai.registry.ModelRegistry
-import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ai.ModelAbilityTag
 import me.rerere.rikkahub.ui.components.ai.ModelModalityTag
-import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.components.ai.ModelTypeTag
 import me.rerere.rikkahub.ui.components.ai.ProviderBalanceText
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -134,8 +129,6 @@ import me.rerere.rikkahub.ui.pages.setting.components.SettingProviderBalanceOpti
 import me.rerere.rikkahub.ui.pages.setting.components.isUsingDefaultBaseUrl
 import me.rerere.rikkahub.ui.pages.setting.components.resetBaseUrlToDefault
 import me.rerere.rikkahub.ui.theme.CustomColors
-import me.rerere.rikkahub.ui.theme.extendColors
-import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -247,7 +240,7 @@ fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                         }.onSuccess {
                             toaster.show(context.getString(R.string.setting_provider_page_save_success), type = ToastType.Success)
                         }.onFailure { error ->
-                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            if (error is CancellationException) throw error
                             toaster.show(error.message ?: "保存失败")
                         }
                     }
@@ -348,7 +341,7 @@ private fun SettingProviderConfigPage(
 
             Button(
                 onClick = {
-                    val draft = internalProvider
+                    val draft = internalProvider.let { it.copyProvider(name = it.name.trim()) }
                     onEdit { current ->
                         val models = if (draft is ProviderSetting.MultiProtocol && current !is ProviderSetting.MultiProtocol) {
                             current.toMultiProtocol().models
@@ -449,7 +442,7 @@ private suspend fun loadAvailableModels(
                         .sortedBy { it.modelId }
                         .map { it.copy(protocol = protocol) }
                         .distinctBy { it.modelId }
-                }
+                }.onFailure { if (it is CancellationException) throw it }
                 protocol to result
             }
         }.awaitAll()
@@ -468,7 +461,7 @@ private suspend fun loadAvailableModels(
                 .listModels(providerSetting)
                 .sortedBy { it.modelId }
                 .distinctBy { it.modelId }
-        }
+        }.onFailure { if (it is CancellationException) throw it }
         AvailableModels(
             groups = result.getOrNull()?.let { listOf(ProtocolModelGroup(protocol, it)) } ?: emptyList(),
             errors = result.exceptionOrNull()?.let { mapOf(protocol to (it.message ?: "Unknown error")) }
@@ -483,8 +476,11 @@ private fun ModelList(
     onUpdateProvider: ((ProviderSetting) -> ProviderSetting) -> Unit
 ) {
     val providerManager = koinInject<ProviderManager>()
-    val available by produceState(AvailableModels(), providerSetting) {
-        value = loadAvailableModels(providerManager, providerSetting)
+    val connectionConfig = remember(providerSetting) {
+        providerSetting.copyProvider(models = emptyList())
+    }
+    val available by produceState(AvailableModels(), connectionConfig) {
+        value = loadAvailableModels(providerManager, connectionConfig)
     }
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
@@ -686,7 +682,7 @@ private fun ModelSettingsForm(
                         OutlinedTextField(
                             value = model.displayName,
                             onValueChange = {
-                                onModelChange(model.copy(displayName = it.trim()))
+                                onModelChange(model.copy(displayName = it))
                             },
                             label = { Text(stringResource(if (isEdit) R.string.setting_provider_page_model_name else R.string.setting_provider_page_model_display_name)) },
                             modifier = Modifier.fillMaxWidth(),
@@ -882,7 +878,9 @@ private fun AddModelButton(
     parentProvider: ProviderSetting,
     onUpdateProvider: ((ProviderSetting) -> ProviderSetting) -> Unit
 ) {
-    val dialogState = useEditState<Model> { onAddModel(it) }
+    val dialogState = useEditState<Model> {
+        onAddModel(it.copy(modelId = it.modelId.trim(), displayName = it.displayName.trim()))
+    }
     val scope = rememberCoroutineScope()
 
     Row(
@@ -1037,21 +1035,25 @@ private fun ModelPicker(
             sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
         ) {
             var filterText by remember { mutableStateOf("") }
-            val filterKeywords = filterText.split(" ").filter { it.isNotBlank() }
-            val filteredGroups = available.groups.mapNotNull { group ->
-                val filtered = group.models.fastFilter {
-                    if (filterKeywords.isEmpty()) {
-                        true
-                    } else {
-                        filterKeywords.all { keyword ->
-                            it.modelId.contains(keyword, ignoreCase = true) ||
-                                it.displayName.contains(keyword, ignoreCase = true)
+            val filteredGroups = remember(available.groups, filterText) {
+                val filterKeywords = filterText.split(" ").filter { it.isNotBlank() }
+                available.groups.mapNotNull { group ->
+                    val filtered = group.models.fastFilter {
+                        if (filterKeywords.isEmpty()) {
+                            true
+                        } else {
+                            filterKeywords.all { keyword ->
+                                it.modelId.contains(keyword, ignoreCase = true) ||
+                                    it.displayName.contains(keyword, ignoreCase = true)
+                            }
                         }
                     }
+                    if (filtered.isEmpty()) null else group.copy(models = filtered)
                 }
-                if (filtered.isEmpty()) null else group.copy(models = filtered)
             }
-            val filteredModels = filteredGroups.flatMap { it.models }
+            val filteredModels = remember(filteredGroups) {
+                filteredGroups.flatMap { it.models }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1073,8 +1075,10 @@ private fun ModelPicker(
                         style = MaterialTheme.typography.titleMedium
                     )
 
-                    val unselectedCount = filteredModels.count { model ->
-                        selectedModels.none { it.sameSelection(model) }
+                    val unselectedCount = remember(filteredModels, selectedModels) {
+                        filteredModels.count { model ->
+                            selectedModels.none { it.sameSelection(model) }
+                        }
                     }
 
                     TextButton(
@@ -1354,7 +1358,7 @@ private fun ModelModalitySelector(
 }
 
 @Composable
-fun ModalAbilitySelector(
+private fun ModalAbilitySelector(
     abilities: List<ModelAbility>,
     onUpdateAbilities: (List<ModelAbility>) -> Unit
 ) {
@@ -1400,7 +1404,7 @@ private fun ModelCard(
     parentProvider: ProviderSetting
 ) {
     val dialogState = useEditState<Model> {
-        onEdit(it)
+        onEdit(it.copy(displayName = it.displayName.trim()))
     }
     val swipeToDismissBoxState = rememberSwipeToDismissBoxState()
     val scope = rememberCoroutineScope()
@@ -1810,7 +1814,9 @@ private fun ProviderOverrideSettings(
                         }
                         TextButton(
                             onClick = {
-                                onUpdateProviderOverride(internalProvider)
+                                onUpdateProviderOverride(
+                                    internalProvider.copyProvider(name = internalProvider.name.trim())
+                                )
                                 showProviderConfig = false
                                 editingProvider = null
                             },

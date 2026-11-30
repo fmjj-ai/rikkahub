@@ -1,6 +1,7 @@
 package me.rerere.ai.util
 
 import android.content.Context
+import android.util.Log
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -43,8 +44,10 @@ private class DefaultKeyRoulette : KeyRoulette {
 private const val LRU_CACHE_FILE = "lru_key_roulette.json"
 private const val EXPIRE_DURATION_MS = 24 * 60 * 60 * 1000L // 1 天
 
-// 全局文件锁，防止多个 provider 实例并发读写同一文件
-private object LruFileLock
+// 全局锁与内存缓存，避免每次请求重复同步读盘
+private object LruFileLock {
+    var memoryCache: MutableMap<String, Map<String, Long>>? = null
+}
 
 // 文件结构: Map<providerId, Map<apiKey, lastUsedTimestamp>>
 private typealias LruCache = Map<String, Map<String, Long>>
@@ -59,7 +62,9 @@ private class LruKeyRoulette(
 
         synchronized(LruFileLock) {
             val now = System.currentTimeMillis()
-            val allCache = loadCache().toMutableMap()
+            val allCache = LruFileLock.memoryCache ?: loadCache().toMutableMap().also {
+                LruFileLock.memoryCache = it
+            }
 
             // 取本 provider 的记录，过滤掉已过期条目和不在当前 key 列表中的条目
             val providerCache = (allCache[providerId] ?: emptyMap())
@@ -88,7 +93,8 @@ private class LruKeyRoulette(
             val file = File(context.cacheDir, LRU_CACHE_FILE)
             if (!file.exists()) return emptyMap()
             Json.decodeFromString(file.readText())
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("KeyRoulette", "Failed to load key roulette cache", e)
             emptyMap()
         }
     }
@@ -96,7 +102,8 @@ private class LruKeyRoulette(
     private fun saveCache(cache: LruCache) {
         try {
             File(context.cacheDir, LRU_CACHE_FILE).writeText(Json.encodeToString(cache))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("KeyRoulette", "Failed to persist key roulette cache", e)
         }
     }
 }

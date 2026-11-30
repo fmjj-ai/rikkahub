@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.components.webview
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.util.Log
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
@@ -96,8 +97,8 @@ fun WebView(
     onUpdated: (WebView) -> Unit = {},
 ) {
     // Remember the clients based on the state
-    val webChromeClient = remember { MyWebChromeClient(state) }
-    val webViewClient = remember { MyWebViewClient(state) }
+    val webChromeClient = remember(state) { MyWebChromeClient(state) }
+    val webViewClient = remember(state) { MyWebViewClient(state) }
 
     Box(
         modifier = modifier
@@ -126,29 +127,53 @@ fun WebView(
                     state.interfaces.forEach { (name, obj) ->
                         addJavascriptInterface(obj, name)
                     }
+                    tag = state.interfaces
                 }
             },
             modifier = Modifier.fillMaxWidth(), // Make WebView fill the width
             onReset = {
-                it.resetState(state.interfaces)
-                Log.d(TAG, "AndroidView: Resetting WebView")
-            },
-            onRelease = {
-                it.resetState(state.interfaces, clearClients = true)
+                @Suppress("UNCHECKED_CAST")
+                val boundInterfaces = (it.tag as? Map<String, Any>) ?: state.interfaces
+                it.resetState(boundInterfaces)
+                it.tag = null
                 if (state.webView === it) {
                     state.webView = null
                 }
+                Log.d(TAG, "AndroidView: Resetting WebView")
+            },
+            onRelease = { webView ->
+                @Suppress("UNCHECKED_CAST")
+                val boundInterfaces = (webView.tag as? Map<String, Any>) ?: state.interfaces
+                webView.resetState(boundInterfaces, clearClients = true)
+                webView.tag = null
+                if (state.webView === webView) {
+                    state.webView = null
+                }
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.clearHistory()
+                webView.removeAllViews()
+                webView.destroy()
                 Log.d(TAG, "AndroidView: Releasing WebView")
             },
             update = { webView ->
                 state.webView = webView
-                state.interfaces.forEach { (name, obj) ->
-                    webView.addJavascriptInterface(obj, name)
+                if (webView.webChromeClient !== webChromeClient) {
+                    webView.webChromeClient = webChromeClient
+                }
+                if (webView.webViewClient !== webViewClient) {
+                    webView.webViewClient = webViewClient
+                }
+                if (webView.tag !== state.interfaces) {
+                    @Suppress("UNCHECKED_CAST")
+                    (webView.tag as? Map<String, Any>)?.keys?.forEach { name ->
+                        webView.removeJavascriptInterface(name)
+                    }
+                    state.interfaces.forEach { (name, obj) ->
+                        webView.addJavascriptInterface(obj, name)
+                    }
+                    webView.tag = state.interfaces
                 }
                 Log.d(TAG, "AndroidView: Updating WebView")
-                // Ensure clients are updated if state changes (though unlikely here)
-                // webView.webChromeClient = webChromeClient
-                // webView.webViewClient = webViewClient
 
                 // Update settings that might change
                 webView.settings.javaScriptEnabled = state.javaScriptEnabled

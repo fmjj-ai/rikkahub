@@ -283,95 +283,63 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
         } else keyboardController?.hide()
     }
 
+    val diagnosticActions = remember(onDiagnosticCopy, onDiagnosticFill) {
+        VizDiagnosticActions(onDiagnosticCopy, onDiagnosticFill)
+    }
+
     CompositionLocalProvider(
         me.rerere.rikkahub.ui.components.message.LocalMessageMarkdownStore provides markdownStore,
         LocalVizPresentation provides visualizationPresentation,
-        LocalVizDiagnosticActions provides VizDiagnosticActions(onDiagnosticCopy, onDiagnosticFill),
+        LocalVizDiagnosticActions provides diagnosticActions,
     ) {
     ChatPageOverlayHost(
         modalOverlayVisible = showFilesSheet,
         content = {
-            when {
-                isBigScreen -> {
-                    PermanentNavigationDrawer(
-                        drawerContent = {
-                            ChatDrawerContent(
-                                navController = navController,
-                                current = conversation,
-                                vm = vm,
-                                settings = setting
-                            )
-                        }
-                    ) {
-                        ChatPageContent(
-                            inputState = inputState,
-                            inputFocusRequester = inputFocusRequester,
-                            cameraTransition = cameraTransition,
-                            onMoreClick = {
-                                keyboardBeforePicker = ViewCompat.getRootWindowInsets(view)
-                                    ?.isVisible(WindowInsetsCompat.Type.ime()) ?: imeVisible
-                                showFilesSheet = true
-                            },
-                            loadingJob = loadingJob,
-                            processingStatus = processingStatus,
-                            setting = setting,
-                            conversation = conversation,
-                            drawerState = drawerState,
-                            navController = navController,
-                            vm = vm,
-                            chatListState = chatListState,
-                            chatScrollController = chatScrollController,
-                            enableWebSearch = enableWebSearch,
-                            currentChatModel = currentChatModel,
-                            bigScreen = true,
-                            errors = errors,
-                            onDismissError = { vm.dismissError(it) },
-                            onClearAllErrors = { vm.clearAllErrors() },
-                        )
-                    }
+            val drawerContent: @Composable () -> Unit = {
+                ChatDrawerContent(
+                    navController = navController,
+                    current = conversation,
+                    vm = vm,
+                    settings = setting
+                )
+            }
+            val pageContent: @Composable (Boolean) -> Unit = { bigScreen ->
+                ChatPageContent(
+                    inputState = inputState,
+                    inputFocusRequester = inputFocusRequester,
+                    cameraTransition = cameraTransition,
+                    onMoreClick = {
+                        keyboardBeforePicker = ViewCompat.getRootWindowInsets(view)
+                            ?.isVisible(WindowInsetsCompat.Type.ime()) ?: imeVisible
+                        showFilesSheet = true
+                    },
+                    loadingJob = loadingJob,
+                    processingStatus = processingStatus,
+                    setting = setting,
+                    conversation = conversation,
+                    drawerState = drawerState,
+                    navController = navController,
+                    vm = vm,
+                    chatListState = chatListState,
+                    chatScrollController = chatScrollController,
+                    enableWebSearch = enableWebSearch,
+                    currentChatModel = currentChatModel,
+                    bigScreen = bigScreen,
+                    errors = errors,
+                    onDismissError = { vm.dismissError(it) },
+                    onClearAllErrors = { vm.clearAllErrors() },
+                )
+            }
+            if (isBigScreen) {
+                PermanentNavigationDrawer(drawerContent = drawerContent) {
+                    pageContent(true)
                 }
-
-                else -> {
-                    ModalNavigationDrawer(
-                        drawerState = drawerState,
-                        drawerContent = {
-                            ChatDrawerContent(
-                                navController = navController,
-                                current = conversation,
-                                vm = vm,
-                                settings = setting
-                            )
-                        }
-                    ) {
-                        ChatPageContent(
-                            inputState = inputState,
-                            inputFocusRequester = inputFocusRequester,
-                            cameraTransition = cameraTransition,
-                            onMoreClick = {
-                                keyboardBeforePicker = ViewCompat.getRootWindowInsets(view)
-                                    ?.isVisible(WindowInsetsCompat.Type.ime()) ?: imeVisible
-                                showFilesSheet = true
-                            },
-                            loadingJob = loadingJob,
-                            processingStatus = processingStatus,
-                            setting = setting,
-                            conversation = conversation,
-                            drawerState = drawerState,
-                            navController = navController,
-                            vm = vm,
-                            chatListState = chatListState,
-                            chatScrollController = chatScrollController,
-                            enableWebSearch = enableWebSearch,
-                            currentChatModel = currentChatModel,
-                            bigScreen = false,
-                            errors = errors,
-                            onDismissError = { vm.dismissError(it) },
-                            onClearAllErrors = { vm.clearAllErrors() },
-                        )
-                    }
-                    BackHandler(drawerState.isOpen) {
-                        scope.launch { drawerState.close() }
-                    }
+            } else {
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    drawerContent = drawerContent,
+                ) {
+                    pageContent(false)
                 }
             }
         },
@@ -515,27 +483,23 @@ private fun ChatPageContent(
                             toaster.show("请先选择模型", type = ToastType.Error)
                             return@ChatInput
                         }
-                        if (!inputState.isEditing() && inputState.getContents().isEmptyInputMessage()) return@ChatInput
+                        val contents = inputState.getContents()
+                        if (!inputState.isEditing() && contents.isEmptyInputMessage()) return@ChatInput
                         if (inputState.isEditing()) {
-                            vm.handleMessageEdit(
-                                parts = inputState.getContents(),
-                                messageId = inputState.editingMessage!!,
-                            )
+                            vm.handleMessageEdit(parts = contents, messageId = inputState.editingMessage!!)
                         } else {
-                            vm.handleMessageSend(inputState.getContents())
+                            vm.handleMessageSend(contents)
                             chatScrollController.onSend(conversation.messageNodes.size + 1)
                         }
                         inputState.clearInput()
                     },
                     onLongSendClick = {
-                        if (!inputState.isEditing() && inputState.getContents().isEmptyInputMessage()) return@ChatInput
+                        val contents = inputState.getContents()
+                        if (!inputState.isEditing() && contents.isEmptyInputMessage()) return@ChatInput
                         if (inputState.isEditing()) {
-                            vm.handleMessageEdit(
-                                parts = inputState.getContents(),
-                                messageId = inputState.editingMessage!!,
-                            )
+                            vm.handleMessageEdit(parts = contents, messageId = inputState.editingMessage!!)
                         } else {
-                            vm.handleMessageSend(content = inputState.getContents(), answer = false)
+                            vm.handleMessageSend(content = contents, answer = false)
                             chatScrollController.onSend(conversation.messageNodes.size + 1)
                         }
                         inputState.clearInput()

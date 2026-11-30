@@ -261,16 +261,4 @@ private fun resolveAppName(pm: PackageManager, packageName: String): String {
     }.getOrDefault(packageName)
 }
 
-/**
- * 解析 begin/end 时间参数, 依次尝试: epoch 毫秒 -> 带偏移日期时间 -> Instant ->
- * 本地日期时间 -> 本地日期(当天 0 点). 全部失败时抛出异常.
- */
-private fun parseUsageTime(raw: String, zone: ZoneId): ZonedDateTime {
-    val text = raw.trim()
-    text.toLongOrNull()?.let { return Instant.ofEpochMilli(it).atZone(zone) }
-    runCatching { return OffsetDateTime.parse(text).atZoneSameInstant(zone) }
-    runCatching { return Instant.parse(text).atZone(zone) }
-    runCatching { return LocalDateTime.parse(text).atZone(zone) }
-    runCatching { return LocalDate.parse(text).atStartOfDay(zone) }
-    error("Invalid time format: '$raw'. Use ISO-8601 date/date-time or epoch milliseconds.")
-}
+private fun parseUsageTime(raw: String, zone: ZoneId): ZonedDateTime = parseFlexibleTime(raw, zone)

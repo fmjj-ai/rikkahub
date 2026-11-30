@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.components.richtext
 
 import android.content.ClipData
 import android.content.Intent
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -9,20 +10,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -34,7 +31,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -49,11 +45,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -89,7 +82,6 @@ import kotlinx.datetime.toLocalDateTime
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Download04
-import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.components.table.DataTable
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -221,14 +213,6 @@ internal fun PreparedMarkdownContent(
     }
 }
 
-// for debug
-private fun dumpAst(node: ASTNode, text: String, indent: String = "") {
-    println("$indent${node.type} ${if (node.children.isEmpty()) node.getTextInNode(text) else ""} | ${node.javaClass.simpleName}")
-    node.children.fastForEach {
-        dumpAst(it, text, "$indent  ")
-    }
-}
-
 object HeaderStyle {
     private const val LINE_HEIGHT_RATIO = 1.25f
 
@@ -357,50 +341,19 @@ private fun MarkdownNode(
         // Checkbox
         GFMTokenTypes.CHECK_BOX -> {
             val isChecked = node.getTextInNode(content).trim() == "[x]"
-            Surface(
-                shape = RoundedCornerShape(2.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+            MarkdownTaskCheckbox(
+                checked = isChecked,
                 modifier = modifier,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .padding(2.dp)
-                        .size(LocalTextStyle.current.fontSize.toDp() * 0.8f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isChecked) {
-                        Icon(
-                            imageVector = HugeIcons.Tick01,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
+            )
         }
 
         // 引用块
         MarkdownElementTypes.BLOCK_QUOTE -> {
-            ProvideTextStyle(LocalTextStyle.current.copy(fontStyle = FontStyle.Italic)) {
-                val borderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
-                Column(
-                    modifier = Modifier
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                color = bgColor, size = size
-                            )
-                            drawRect(
-                                color = borderColor, size = Size(10f, size.height)
-                            )
-                        }
-                        .padding(8.dp)) {
-                    node.children.fastForEach { child ->
-                        MarkdownNode(
-                            node = child, content = content, onClickCitation = onClickCitation
-                        )
-                    }
+            MarkdownBlockQuote {
+                node.children.fastForEach { child ->
+                    MarkdownNode(
+                        node = child, content = content, onClickCitation = onClickCitation
+                    )
                 }
             }
         }
@@ -418,8 +371,12 @@ private fun MarkdownNode(
                 color = MaterialTheme.colorScheme.primary,
                 textDecoration = TextDecoration.Underline,
                 modifier = modifier.clickable {
-                    val intent = Intent(Intent.ACTION_VIEW, linkDest.toUri())
-                    context.startActivity(intent)
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, linkDest.toUri())
+                        context.startActivity(intent)
+                    }.onFailure {
+                        Log.w("Markdown", "Failed to open link: $linkDest", it)
+                    }
                 })
         }
 
@@ -501,24 +458,10 @@ private fun MarkdownNode(
         }
 
         GFMElementTypes.BLOCK_MATH -> {
-            val formula = node.getTextInNode(content)
-            val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
-            if (enableLatexRendering) {
-                MathBlock(
-                    formula, modifier = modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    fontSize = LocalTextStyle.current.fontSize
-                )
-            } else {
-                Text(
-                    text = formula,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                )
-            }
+            MarkdownMathBlock(
+                formula = node.getTextInNode(content),
+                modifier = modifier,
+            )
         }
 
         MarkdownElementTypes.CODE_SPAN -> {
@@ -539,16 +482,7 @@ private fun MarkdownNode(
         // 代码块
         MarkdownElementTypes.CODE_FENCE -> {
             val slot = node.findChildOfTypeRecursive(MarkdownTokenTypes.FENCE_LANG)?.getTextInNode(content)
-            LocalOverflowVizFences.current[slot]?.let {
-                VisualizationQuotaNotice(it)
-                return
-            }
-            val fence = LocalPreparedVizFences.current[slot]
-            val renderer = LocalVizFenceRenderer.current
-            if (fence != null && renderer != null) {
-                androidx.compose.runtime.key(fence.ordinal) { renderer(fence) }
-                return
-            }
+            if (renderVisualizationFenceSlot(slot)) return
             // 这里不能直接取CODE_FENCE_CONTENT的内容，因为首行indent没有包含在内
             // 因此，需要往上找到最后一个EOL元素，用它来作为代码块的起始offset
             val contentStartIndex = node.children.indexOfFirst { it.type == MarkdownTokenTypes.CODE_FENCE_CONTENT }
@@ -562,8 +496,7 @@ private fun MarkdownNode(
                 codeContentStartOffset, codeContentEndOffset
             ).trimIndent()
 
-            val language =
-                node.findChildOfTypeRecursive(MarkdownTokenTypes.FENCE_LANG)?.getTextInNode(content) ?: "plaintext"
+            val language = slot ?: "plaintext"
             val hasEnd = node.findChildOfTypeRecursive(MarkdownTokenTypes.CODE_FENCE_END) != null
 
             HighlightCodeBlock(
@@ -585,9 +518,10 @@ private fun MarkdownNode(
         }
 
         MarkdownElementTypes.HTML_BLOCK -> {
-            val text = node.getTextInNode(content)
-            SimpleHtmlBlock(
-                html = text, modifier = modifier
+            // 含顶层 HTML 时 PreparedMarkdown 已路由至 MarkdownNew，此处保留纯文本兜底
+            Text(
+                text = node.getTextInNode(content),
+                modifier = modifier,
             )
         }
 
@@ -726,7 +660,6 @@ private fun Paragraph(
     onClickCitation: (String) -> Unit = {},
     modifier: Modifier,
 ) {
-    // dumpAst(node, content)
     if (node.findChildOfTypeRecursive(MarkdownElementTypes.IMAGE, GFMElementTypes.BLOCK_MATH) != null) {
         FlowRow(modifier = modifier) {
             node.children.fastForEach { child ->
@@ -739,7 +672,8 @@ private fun Paragraph(
     }
 
     val colorScheme = MaterialTheme.colorScheme
-    val hasInlineMath = remember(node) {
+    val paragraphSource = content.substring(node.startOffset, node.endOffset)
+    val hasInlineMath = remember(paragraphSource) {
         node.findChildOfTypeRecursive(GFMElementTypes.INLINE_MATH) != null
     }
     val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
@@ -748,7 +682,7 @@ private fun Paragraph(
     val density = LocalDensity.current
     val latexColorArgb = LocalContentColor.current.toArgb()
     val (annotatedString, inlineContents) = remember(
-        node, content, trim, textStyle, density, colorScheme,
+        paragraphSource, node.type, trim, textStyle, density, colorScheme,
         latexColorArgb, enableLatexRendering, onClickCitation,
     ) {
         val contents = mutableMapOf<String, InlineTextContent>()
@@ -1057,42 +991,13 @@ private fun AnnotatedString.Builder.appendMarkdownNodeContent(
             val linkText = node.findChildOfTypeRecursive(MarkdownElementTypes.LINK_TEXT)?.getTextInNode(content)
                 ?.trim { it == '[' || it == ']' } ?: linkDest
             if (linkText.startsWith("citation,")) {
-                // 如果是引用，则特殊处理
-                val domain = linkText.substringAfter("citation,")
-                val id = linkDest
-                if (id.length == 6) {
-                    inlineContents.putIfAbsent(
-                        "citation:$linkDest", InlineTextContent(
-                            placeholder = Placeholder(
-                                width = (domain.length * 7).sp,
-                                height = 1.em,
-                                placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
-                            ), children = {
-                                Box(
-                                    modifier = Modifier
-                                        .clickable {
-                                            onClickCitation(id.trim())
-                                        }
-                                        .fillMaxSize()
-                                        .clip(CircleShape)
-                                        .background(colorScheme.tertiaryContainer.copy(0.2f)),
-                                    contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = domain,
-                                        modifier = Modifier.wrapContentSize(),
-                                        style = TextStyle(
-                                            fontSize = 10.sp,
-                                            lineHeight = 10.sp,
-                                            fontFamily = JetbrainsMono,
-                                            color = colorScheme.onTertiaryContainer,
-                                            fontWeight = FontWeight.Thin
-                                        ),
-                                    )
-                                }
-                            })
-                    )
-                    appendInlineContent("citation:$linkDest")
-                }
+                appendCitationCapsule(
+                    domain = linkText.substringAfter("citation,"),
+                    id = linkDest,
+                    inlineContents = inlineContents,
+                    colorScheme = colorScheme,
+                    onClickCitation = onClickCitation,
+                )
             } else {
                 withLink(LinkAnnotation.Url(linkDest)) {
                     withStyle(
@@ -1136,34 +1041,24 @@ private fun AnnotatedString.Builder.appendMarkdownNodeContent(
             val formula = node.getTextInNode(content)
             if (enableLatexRendering) {
                 val fontSizePx = with(density) { style.fontSize.toPx() }
+                val resolvedColorArgb = if (style.color != Color.Unspecified) style.color.toArgb() else latexColorArgb
                 // 将过长的行内公式按顶层运算符水平拆分为多段，每段最大宽度限制为字号的两倍，
                 // 使其能在文本流中换行，避免单体公式超出可用宽度被挤出屏幕
                 val drawables = splitLatex(
                     latex = formula,
                     maxWidthPx = fontSizePx * 2,
                     fontSize = fontSizePx,
-                    color = latexColorArgb,
+                    color = resolvedColorArgb,
                 )
                 if (drawables.isEmpty()) {
-                    // 拆分失败时回退为单体内联渲染
-                    appendInlineContent(formula, "[Latex]")
-                    val (width, height) = with(density) {
-                        assumeLatexSize(
-                            latex = formula, fontSize = fontSizePx
-                        ).let {
-                            it.width().toSp() to it.height().toSp()
-                        }
-                    }
-                    inlineContents.putIfAbsent(/* key = */ formula,/* value = */ InlineTextContent(
-                        placeholder = Placeholder(
-                            width = width,
-                            height = height,
-                            placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
-                        ), children = {
-                            MathInline(
-                                latex = formula, modifier = Modifier
-                            )
-                        })
+                    // 拆分失败时回退为单体内联渲染，复用同一次 getLatexDrawable
+                    appendSingleInlineLatex(
+                        formula = formula,
+                        fontSizePx = fontSizePx,
+                        colorArgb = resolvedColorArgb,
+                        backgroundArgb = style.background.toArgb(),
+                        density = density,
+                        inlineContents = inlineContents,
                     )
                 } else {
                     drawables.forEachIndexed { index, drawable ->
@@ -1222,23 +1117,6 @@ private fun ASTNode.getTextInNode(text: String): String {
     return text.substring(startOffset, endOffset)
 }
 
-private fun ASTNode.getTextInNode(text: String, type: IElementType): String {
-    var startOffset = -1
-    var endOffset = -1
-    children.fastForEach {
-        if (it.type == type) {
-            if (startOffset == -1) {
-                startOffset = it.startOffset
-            }
-            endOffset = it.endOffset
-        }
-    }
-    if (startOffset == -1 || endOffset == -1) {
-        return ""
-    }
-    return text.substring(startOffset, endOffset)
-}
-
 private fun ASTNode.nextSibling(): ASTNode? {
     val brother = this.parent?.children ?: return null
     for (i in brother.indices) {
@@ -1258,15 +1136,6 @@ private fun ASTNode.findChildOfTypeRecursive(vararg types: IElementType): ASTNod
         if (result != null) return result
     }
     return null
-}
-
-private fun ASTNode.traverseChildren(
-    action: (ASTNode) -> Unit
-) {
-    children.fastForEach { child ->
-        action(child)
-        child.traverseChildren(action)
-    }
 }
 
 private fun List<ASTNode>.trim(type: IElementType, size: Int): List<ASTNode> {

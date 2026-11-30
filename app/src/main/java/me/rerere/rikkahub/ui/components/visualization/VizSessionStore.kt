@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.visualization
 
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,11 +10,25 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.*
 import me.rerere.rikkahub.data.visualization.*
 
+private const val TAG = "VizSessionStore"
+
 /** 每张卡片一条串行队列；流记录、输入、重置共享顺序，释放时取消全部待提交工作。 */
 internal class VizQueue {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val tasks = Channel<suspend () -> Unit>(Channel.UNLIMITED)
-    init { scope.launch { for (task in tasks) task() } }
+    init {
+        scope.launch {
+            for (task in tasks) {
+                try {
+                    task()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    runCatching { Log.e(TAG, "VizQueue task failed", t) }
+                }
+            }
+        }
+    }
     suspend fun <T> submit(block: suspend () -> T): T {
         val reply = CompletableDeferred<T>(scope.coroutineContext[Job])
         tasks.send {

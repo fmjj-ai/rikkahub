@@ -1,8 +1,5 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Play
-import me.rerere.hugeicons.stroke.Delete01
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,17 +40,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.highlight.LocalHighlighter
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.Play
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.removeSearchService
 import me.rerere.rikkahub.data.datastore.updateSearchServices
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeVisualTransformation
 import me.rerere.rikkahub.ui.components.ui.FormItem
-import me.rerere.rikkahub.ui.components.ui.OutlinedNumberInput
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
@@ -165,7 +165,6 @@ fun SettingSearchDetailPage(
     }
 }
 
-@Suppress("UNCHECKED_CAST")
 @Composable
 private fun SearchServiceOptionsEditor(
     options: SearchServiceOptions,
@@ -174,24 +173,36 @@ private fun SearchServiceOptionsEditor(
     when (options) {
         is SearchServiceOptions.TavilyOptions ->
             TavilyOptions(options, typedOptionsUpdater<SearchServiceOptions.TavilyOptions>(onUpdateOptions))
-        is SearchServiceOptions.ExaOptions ->
-            ExaOptions(options, typedOptionsUpdater<SearchServiceOptions.ExaOptions>(onUpdateOptions))
-        is SearchServiceOptions.ZhipuOptions ->
-            ZhipuOptions(options, typedOptionsUpdater<SearchServiceOptions.ZhipuOptions>(onUpdateOptions))
+        is SearchServiceOptions.ExaOptions -> {
+            val update = typedOptionsUpdater<SearchServiceOptions.ExaOptions>(onUpdateOptions)
+            ApiKeySearchOptions(options.apiKey) { update { latest -> latest.copy(apiKey = it) } }
+        }
+        is SearchServiceOptions.ZhipuOptions -> {
+            val update = typedOptionsUpdater<SearchServiceOptions.ZhipuOptions>(onUpdateOptions)
+            ApiKeySearchOptions(options.apiKey) { update { latest -> latest.copy(apiKey = it) } }
+        }
         is SearchServiceOptions.SearXNGOptions ->
             SearXNGOptions(options, typedOptionsUpdater<SearchServiceOptions.SearXNGOptions>(onUpdateOptions))
         is SearchServiceOptions.LinkUpOptions ->
             SearchLinkUpOptions(options, typedOptionsUpdater<SearchServiceOptions.LinkUpOptions>(onUpdateOptions))
-        is SearchServiceOptions.BraveOptions ->
-            BraveOptions(options, typedOptionsUpdater<SearchServiceOptions.BraveOptions>(onUpdateOptions))
-        is SearchServiceOptions.MetasoOptions ->
-            MetasoOptions(options, typedOptionsUpdater<SearchServiceOptions.MetasoOptions>(onUpdateOptions))
-        is SearchServiceOptions.OllamaOptions ->
-            OllamaOptions(options, typedOptionsUpdater<SearchServiceOptions.OllamaOptions>(onUpdateOptions))
+        is SearchServiceOptions.BraveOptions -> {
+            val update = typedOptionsUpdater<SearchServiceOptions.BraveOptions>(onUpdateOptions)
+            ApiKeySearchOptions(options.apiKey) { update { latest -> latest.copy(apiKey = it) } }
+        }
+        is SearchServiceOptions.MetasoOptions -> {
+            val update = typedOptionsUpdater<SearchServiceOptions.MetasoOptions>(onUpdateOptions)
+            ApiKeySearchOptions(options.apiKey) { update { latest -> latest.copy(apiKey = it) } }
+        }
+        is SearchServiceOptions.OllamaOptions -> {
+            val update = typedOptionsUpdater<SearchServiceOptions.OllamaOptions>(onUpdateOptions)
+            ApiKeySearchOptions(options.apiKey) { update { latest -> latest.copy(apiKey = it) } }
+        }
         is SearchServiceOptions.PerplexityOptions ->
             PerplexityOptions(options, typedOptionsUpdater<SearchServiceOptions.PerplexityOptions>(onUpdateOptions))
-        is SearchServiceOptions.FirecrawlOptions ->
-            FirecrawlOptions(options, typedOptionsUpdater<SearchServiceOptions.FirecrawlOptions>(onUpdateOptions))
+        is SearchServiceOptions.FirecrawlOptions -> {
+            val update = typedOptionsUpdater<SearchServiceOptions.FirecrawlOptions>(onUpdateOptions)
+            ApiKeySearchOptions(options.apiKey) { update { latest -> latest.copy(apiKey = it) } }
+        }
         is SearchServiceOptions.JinaOptions ->
             JinaOptions(options, typedOptionsUpdater<SearchServiceOptions.JinaOptions>(onUpdateOptions))
         is SearchServiceOptions.BochaOptions ->
@@ -200,10 +211,14 @@ private fun SearchServiceOptionsEditor(
             RikkaHubOptions(options, typedOptionsUpdater<SearchServiceOptions.RikkaHubOptions>(onUpdateOptions))
         is SearchServiceOptions.GrokOptions ->
             GrokOptions(options, typedOptionsUpdater<SearchServiceOptions.GrokOptions>(onUpdateOptions))
-        is SearchServiceOptions.TinyfishOptions ->
-            TinyfishOptions(options, typedOptionsUpdater<SearchServiceOptions.TinyfishOptions>(onUpdateOptions))
-        is SearchServiceOptions.SerperOptions ->
-            SerperOptions(options, typedOptionsUpdater<SearchServiceOptions.SerperOptions>(onUpdateOptions))
+        is SearchServiceOptions.TinyfishOptions -> {
+            val update = typedOptionsUpdater<SearchServiceOptions.TinyfishOptions>(onUpdateOptions)
+            ApiKeySearchOptions(options.apiKey) { update { latest -> latest.copy(apiKey = it) } }
+        }
+        is SearchServiceOptions.SerperOptions -> {
+            val update = typedOptionsUpdater<SearchServiceOptions.SerperOptions>(onUpdateOptions)
+            ApiKeySearchOptions(options.apiKey) { update { latest -> latest.copy(apiKey = it) } }
+        }
         is SearchServiceOptions.CustomJsOptions ->
             CustomJsOptions(options, typedOptionsUpdater<SearchServiceOptions.CustomJsOptions>(onUpdateOptions))
         is SearchServiceOptions.BingLocalOptions -> {}
@@ -261,12 +276,16 @@ private fun SearchTestSection(
                             testing = true
                             result = null
                             scope.launch {
-                                val service = SearchService.getService(options)
-                                val params = JsonObject(
-                                    mapOf("query" to JsonPrimitive(query))
-                                )
-                                result = service.search(params, commonOptions, options)
-                                testing = false
+                                try {
+                                    val service = SearchService.getService(options)
+                                    val params = JsonObject(
+                                        mapOf("query" to JsonPrimitive(query))
+                                    )
+                                    result = service.search(params, commonOptions, options)
+                                        .onFailure { if (it is CancellationException) throw it }
+                                } finally {
+                                    testing = false
+                                }
                             }
                         }
                     },
@@ -338,9 +357,9 @@ private fun SearchTestSection(
 }
 
 @Composable
-internal fun TavilyOptions(
-    options: SearchServiceOptions.TavilyOptions,
-    onUpdateOptions: ((SearchServiceOptions.TavilyOptions) -> SearchServiceOptions.TavilyOptions) -> Unit
+private fun ApiKeySearchOptions(
+    apiKey: String,
+    onApiKeyChange: (String) -> Unit,
 ) {
     FormItem(
         label = {
@@ -348,12 +367,20 @@ internal fun TavilyOptions(
         }
     ) {
         OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
+            value = apiKey,
+            onValueChange = onApiKeyChange,
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+@Composable
+internal fun TavilyOptions(
+    options: SearchServiceOptions.TavilyOptions,
+    onUpdateOptions: ((SearchServiceOptions.TavilyOptions) -> SearchServiceOptions.TavilyOptions) -> Unit
+) {
+    ApiKeySearchOptions(options.apiKey) {
+        onUpdateOptions { latest -> latest.copy(apiKey = it) }
     }
 
     FormItem(
@@ -377,46 +404,6 @@ internal fun TavilyOptions(
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun ExaOptions(
-    options: SearchServiceOptions.ExaOptions,
-    onUpdateOptions: ((SearchServiceOptions.ExaOptions) -> SearchServiceOptions.ExaOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun ZhipuOptions(
-    options: SearchServiceOptions.ZhipuOptions,
-    onUpdateOptions: ((SearchServiceOptions.ZhipuOptions) -> SearchServiceOptions.ZhipuOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 
@@ -501,18 +488,8 @@ internal fun SearchLinkUpOptions(
     options: SearchServiceOptions.LinkUpOptions,
     onUpdateOptions: ((SearchServiceOptions.LinkUpOptions) -> SearchServiceOptions.LinkUpOptions) -> Unit
 ) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+    ApiKeySearchOptions(options.apiKey) {
+        onUpdateOptions { latest -> latest.copy(apiKey = it) }
     }
 
     FormItem(
@@ -540,102 +517,12 @@ internal fun SearchLinkUpOptions(
 }
 
 @Composable
-internal fun BraveOptions(
-    options: SearchServiceOptions.BraveOptions,
-    onUpdateOptions: ((SearchServiceOptions.BraveOptions) -> SearchServiceOptions.BraveOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun SerperOptions(
-    options: SearchServiceOptions.SerperOptions,
-    onUpdateOptions: ((SearchServiceOptions.SerperOptions) -> SearchServiceOptions.SerperOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun MetasoOptions(
-    options: SearchServiceOptions.MetasoOptions,
-    onUpdateOptions: ((SearchServiceOptions.MetasoOptions) -> SearchServiceOptions.MetasoOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun OllamaOptions(
-    options: SearchServiceOptions.OllamaOptions,
-    onUpdateOptions: ((SearchServiceOptions.OllamaOptions) -> SearchServiceOptions.OllamaOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
 internal fun PerplexityOptions(
     options: SearchServiceOptions.PerplexityOptions,
     onUpdateOptions: ((SearchServiceOptions.PerplexityOptions) -> SearchServiceOptions.PerplexityOptions) -> Unit
 ) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+    ApiKeySearchOptions(options.apiKey) {
+        onUpdateOptions { latest -> latest.copy(apiKey = it) }
     }
 
     FormItem(
@@ -670,42 +557,12 @@ internal fun PerplexityOptions(
 }
 
 @Composable
-internal fun FirecrawlOptions(
-    options: SearchServiceOptions.FirecrawlOptions,
-    onUpdateOptions: ((SearchServiceOptions.FirecrawlOptions) -> SearchServiceOptions.FirecrawlOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
 internal fun JinaOptions(
     options: SearchServiceOptions.JinaOptions,
     onUpdateOptions: ((SearchServiceOptions.JinaOptions) -> SearchServiceOptions.JinaOptions) -> Unit
 ) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+    ApiKeySearchOptions(options.apiKey) {
+        onUpdateOptions { latest -> latest.copy(apiKey = it) }
     }
 
     FormItem(
@@ -748,18 +605,8 @@ internal fun BochaOptions(
     options: SearchServiceOptions.BochaOptions,
     onUpdateOptions: ((SearchServiceOptions.BochaOptions) -> SearchServiceOptions.BochaOptions) -> Unit
 ) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+    ApiKeySearchOptions(options.apiKey) {
+        onUpdateOptions { latest -> latest.copy(apiKey = it) }
     }
 
     FormItem(
@@ -785,18 +632,8 @@ internal fun RikkaHubOptions(
     options: SearchServiceOptions.RikkaHubOptions,
     onUpdateOptions: ((SearchServiceOptions.RikkaHubOptions) -> SearchServiceOptions.RikkaHubOptions) -> Unit
 ) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+    ApiKeySearchOptions(options.apiKey) {
+        onUpdateOptions { latest -> latest.copy(apiKey = it) }
     }
 
     FormItem(
@@ -824,42 +661,12 @@ internal fun RikkaHubOptions(
 }
 
 @Composable
-internal fun TinyfishOptions(
-    options: SearchServiceOptions.TinyfishOptions,
-    onUpdateOptions: ((SearchServiceOptions.TinyfishOptions) -> SearchServiceOptions.TinyfishOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
 internal fun GrokOptions(
     options: SearchServiceOptions.GrokOptions,
     onUpdateOptions: ((SearchServiceOptions.GrokOptions) -> SearchServiceOptions.GrokOptions) -> Unit
 ) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions { latest -> latest.copy(apiKey = it) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+    ApiKeySearchOptions(options.apiKey) {
+        onUpdateOptions { latest -> latest.copy(apiKey = it) }
     }
 
     FormItem(
@@ -928,6 +735,13 @@ internal fun CustomJsOptions(
 
     val highlighter = LocalHighlighter.current
     val darkMode = LocalDarkMode.current
+    val jsVisualTransformation = remember(highlighter, darkMode) {
+        HighlightCodeVisualTransformation(
+            language = "javascript",
+            highlighter = highlighter,
+            darkMode = darkMode
+        )
+    }
 
     FormItem(
         label = {
@@ -942,11 +756,7 @@ internal fun CustomJsOptions(
             modifier = Modifier.fillMaxWidth(),
             minLines = 8,
             maxLines = 20,
-            visualTransformation = HighlightCodeVisualTransformation(
-                language = "javascript",
-                highlighter = highlighter,
-                darkMode = darkMode
-            ),
+            visualTransformation = jsVisualTransformation,
             textStyle = MaterialTheme.typography.bodySmall.merge(fontFamily = JetbrainsMono),
         )
     }
@@ -974,11 +784,7 @@ internal fun CustomJsOptions(
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                 )
             },
-            visualTransformation = HighlightCodeVisualTransformation(
-                language = "javascript",
-                highlighter = highlighter,
-                darkMode = darkMode
-            ),
+            visualTransformation = jsVisualTransformation,
             textStyle = MaterialTheme.typography.bodySmall.merge(fontFamily = JetbrainsMono),
         )
     }

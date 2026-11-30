@@ -919,7 +919,7 @@
   <string name="setting_provider_page_qr_decode_failed">Не удалось распознать QR-код: %s</string>
   <string name="setting_provider_page_reasoning">Размышления</string>
   <string name="setting_provider_page_response_api">API ответов</string>
-  <string name="setting_provider_page_response_api_warning">Response API — это новое поколение API от OpenAI. Большинство поставщиков его не поддерживают. Если вы не знаете, что это такое, не включайте его.</string>
+  <string name="setting_provider_page_response_api_warning">API Chat Completions устарел и может не полностью поддерживаться новыми моделями GPT. Рекомендуется использовать API ответов (Response API).</string>
   <string name="setting_provider_page_save">Сохранить</string>
   <string name="setting_provider_page_save_success">Сохранено успешно</string>
   <string name="setting_provider_page_scan_error">Ошибка: %s</string>

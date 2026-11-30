@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
@@ -43,22 +44,23 @@ fun ProviderBalanceText(
     val providerManager = koinInject<ProviderManager>()
 
     val value = produceState(initialValue = "~", key1 = providerSetting.id, key2 = providerSetting.balanceOption) {
+        val cacheKey = "${providerSetting.id},${providerSetting.balanceOption.hashCode()}"
         // Check cache first
-        val cachedBalance = cache.getIfPresent("${providerSetting.id},${providerSetting.balanceOption.hashCode()}")
+        val cachedBalance = cache.getIfPresent(cacheKey)
         if (cachedBalance != null) {
             value = cachedBalance
         } else {
             // Fetch balance from API
-            runCatching {
+            try {
                 val balance = providerManager.getProviderByType(providerSetting).getBalance(providerSetting)
                 // Cache the result
-                cache.put("${providerSetting.id},${providerSetting.balanceOption.hashCode()}", balance)
+                cache.put(cacheKey, balance)
                 value = balance
-            }.onFailure {
-                // Handle error
-                val errorMsg = "Error: ${it.message}"
-                // Don't cache error messages
-                value = errorMsg
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // Handle error & don't cache error messages
+                value = "Error: ${e.message}"
             }
         }
     }

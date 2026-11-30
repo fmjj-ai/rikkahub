@@ -3,7 +3,10 @@ package me.rerere.rikkahub.data.datastore.migration
 import android.util.Log
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.rikkahub.utils.JsonInstant
 
 private const val TAG = "SettingsJsonMigrator"
@@ -44,10 +47,7 @@ object SettingsJsonMigrator {
                 root["assistants"] = JsonInstant.parseToJsonElement(migratedAssistants)
 
                 if (extractedQuickMessages.isNotEmpty()) {
-                    val existing = root["quickMessages"]
-                    val existingArray = existing?.let {
-                        runCatching { JsonInstant.parseToJsonElement(JsonInstant.encodeToString(it)) as? JsonArray }.getOrNull()
-                    } ?: JsonArray(emptyList())
+                    val existingArray = (root["quickMessages"] as? JsonArray) ?: JsonArray(emptyList())
                     val existingIds = existingArray.mapNotNull {
                         (it as? JsonObject)?.get("id")?.toString()?.trim('"')
                     }.toSet()
@@ -65,6 +65,16 @@ object SettingsJsonMigrator {
             root["providers"]?.let { element ->
                 val migrated = migrateProviderModelDefaults(JsonInstant.encodeToString(element))
                 root["providers"] = JsonInstant.parseToJsonElement(migrated)
+            }
+
+            // V5: 旧备份未记录 dataVersion (< 5) 时，将既有 OpenAI 协议配置一次性覆盖开启 Response API；
+            // V5 及之后导出的备份保留用户手动关闭的选择。
+            val dataVersion = root["dataVersion"]?.jsonPrimitive?.intOrNull
+            if (dataVersion == null || dataVersion < CURRENT_SETTINGS_DATA_VERSION) {
+                root["providers"]?.let { element ->
+                    root["providers"] = migrateProvidersElementResponseApiDefault(element)
+                }
+                root["dataVersion"] = JsonPrimitive(CURRENT_SETTINGS_DATA_VERSION)
             }
 
             JsonInstant.encodeToString(JsonObject(root))

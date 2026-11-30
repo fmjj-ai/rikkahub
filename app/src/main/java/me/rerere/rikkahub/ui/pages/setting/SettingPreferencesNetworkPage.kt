@@ -39,9 +39,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import me.rerere.common.http.await
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.View
@@ -71,15 +71,9 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
     var userAgent by remember(settings.networkSetting.userAgent) {
         mutableStateOf(settings.networkSetting.userAgent)
     }
-    var proxyUrl by remember(settings.networkSetting.proxyUrl) {
-        mutableStateOf(settings.networkSetting.proxyUrl)
-    }
-    var proxyUsername by remember(settings.networkSetting.proxyUsername) {
-        mutableStateOf(settings.networkSetting.proxyUsername)
-    }
-    var proxyPassword by remember(settings.networkSetting.proxyPassword) {
-        mutableStateOf(settings.networkSetting.proxyPassword)
-    }
+    val proxyUrl = settings.networkSetting.proxyUrl
+    val proxyUsername = settings.networkSetting.proxyUsername
+    val proxyPassword = settings.networkSetting.proxyPassword
     var proxyUrlDraft by remember { mutableStateOf("") }
     var proxyUsernameDraft by remember { mutableStateOf("") }
     var proxyPasswordDraft by remember { mutableStateOf("") }
@@ -121,32 +115,30 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
         if (proxyTesting) return
         proxyTesting = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val testClient = httpClient.newBuilder()
-                        .proxy(proxy)
-                        .connectTimeout(10, TimeUnit.SECONDS)
-                        .readTimeout(10, TimeUnit.SECONDS)
-                        .callTimeout(15, TimeUnit.SECONDS)
+            try {
+                val testClient = httpClient.newBuilder()
+                    .proxy(proxy)
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
+                    .callTimeout(15, TimeUnit.SECONDS)
+                    .build()
+                testClient.newCall(
+                    Request.Builder()
+                        .url(PROXY_TEST_URL)
+                        .head()
                         .build()
-                    testClient.newCall(
-                        Request.Builder()
-                            .url(PROXY_TEST_URL)
-                            .head()
-                            .build()
-                    ).execute().use { response ->
-                        if (response.code != 204) {
-                            throw IOException("HTTP ${response.code} ${response.message}")
-                        }
+                ).await().use { response ->
+                    if (response.code != 204) {
+                        throw IOException("HTTP ${response.code} ${response.message}")
                     }
                 }
-            }
-            result.onSuccess {
                 toaster.show(
                     resources.getString(R.string.backup_page_connection_success),
                     type = ToastType.Success,
                 )
-            }.onFailure { error ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
                 toaster.show(
                     resources.getString(
                         R.string.backup_page_connection_failed,
@@ -154,8 +146,9 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                     ),
                     type = ToastType.Error,
                 )
+            } finally {
+                proxyTesting = false
             }
-            proxyTesting = false
         }
     }
 

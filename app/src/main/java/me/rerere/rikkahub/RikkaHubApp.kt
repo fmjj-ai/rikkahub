@@ -11,6 +11,15 @@ import androidx.compose.runtime.tooling.ComposeStackTraceMode
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.GifDecoder
+import coil3.network.cachecontrol.CacheControlCacheStrategy
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import coil3.svg.SvgDecoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +45,7 @@ import me.rerere.rikkahub.utils.CrashHandler
 import me.rerere.rikkahub.utils.DatabaseUtil
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceManager
+import okhttp3.OkHttpClient
 import org.koin.android.ext.android.get
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
@@ -56,6 +66,26 @@ class RikkaHubApp : Application() {
             androidContext(this@RikkaHubApp)
             workManagerFactory()
             modules(appModule, viewModelModule, dataSourceModule, repositoryModule)
+        }
+        SingletonImageLoader.setSafe { context ->
+            val okHttpClient = get<OkHttpClient>()
+            ImageLoader.Builder(context)
+                .crossfade(true)
+                .components {
+                    add(
+                        OkHttpNetworkFetcherFactory(
+                            callFactory = { okHttpClient },
+                            cacheStrategy = { CacheControlCacheStrategy() },
+                        )
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        add(AnimatedImageDecoder.Factory())
+                    } else {
+                        add(GifDecoder.Factory())
+                    }
+                    add(SvgDecoder.Factory(scaleToDensity = true))
+                }
+                .build()
         }
         this.createNotificationChannel()
 
@@ -99,6 +129,7 @@ class RikkaHubApp : Application() {
                 store.update { it.copy(launchCount = it.launchCount + 1) }
                 Log.i(TAG, "incrementLaunchCount: ${store.settingsFlowRaw.first().launchCount}")
             }.onFailure {
+                if (it is CancellationException) throw it
                 Log.e(TAG, "incrementLaunchCount failed", it)
             }
         }
@@ -109,6 +140,7 @@ class RikkaHubApp : Application() {
             runCatching {
                 get<WorkspaceManager>().cleanupAllTempDirs()
             }.onFailure {
+                if (it is CancellationException) throw it
                 Log.e(TAG, "cleanupWorkspaceTempDirs failed", it)
             }
         }
@@ -119,6 +151,7 @@ class RikkaHubApp : Application() {
             runCatching {
                 get<WorkspaceRepository>().checkIntegrity()
             }.onFailure {
+                if (it is CancellationException) throw it
                 Log.e(TAG, "checkWorkspaceIntegrity failed", it)
             }
         }
@@ -126,9 +159,13 @@ class RikkaHubApp : Application() {
 
     private fun deleteTempFiles() {
         get<AppScope>().launch(Dispatchers.IO) {
-            val dir = appTempFolder
-            if (dir.exists()) {
-                dir.deleteRecursively()
+            runCatching {
+                val dir = appTempFolder
+                if (dir.exists()) {
+                    dir.deleteRecursively()
+                }
+            }.onFailure {
+                Log.w(TAG, "deleteTempFiles failed", it)
             }
         }
     }
@@ -140,6 +177,8 @@ class RikkaHubApp : Application() {
                 if (dir.exists()) {
                     dir.deleteRecursively()
                 }
+            }.onFailure {
+                Log.w(TAG, "cleanupToolOutputs failed", it)
             }
         }
     }
@@ -149,6 +188,7 @@ class RikkaHubApp : Application() {
             runCatching {
                 get<FilesManager>().syncFolder()
             }.onFailure {
+                if (it is CancellationException) throw it
                 Log.e(TAG, "syncManagedFiles failed", it)
             }
         }
@@ -156,7 +196,7 @@ class RikkaHubApp : Application() {
 
     private fun startWebServerIfEnabled() {
         get<AppScope>().launch {
-            runCatching {
+            try {
                 delay(500)
                 val settings = get<SettingsStore>().settingsFlowRaw.first()
                 if (settings.webServerEnabled) {
@@ -186,8 +226,10 @@ class RikkaHubApp : Application() {
                     }
                     startForegroundService(intent)
                 }
-            }.onFailure {
-                Log.e(TAG, "startWebServerIfEnabled failed", it)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "startWebServerIfEnabled failed", e)
             }
         }
     }

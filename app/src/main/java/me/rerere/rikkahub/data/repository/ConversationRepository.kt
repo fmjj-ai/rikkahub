@@ -102,67 +102,25 @@ class ConversationRepository(
         assistantId: Uuid,
         offset: Int,
         limit: Int,
-    ): ConversationPageResult {
-        val pagingSource = conversationDAO.getConversationsOfAssistantPaging(assistantId.toString())
-        return try {
-            when (
-                val result = pagingSource.load(
-                    PagingSource.LoadParams.Refresh(
-                        key = if (offset == 0) null else offset,
-                        loadSize = limit,
-                        placeholdersEnabled = false
-                    )
-                )
-            ) {
-                is PagingSource.LoadResult.Page -> ConversationPageResult(
-                    items = result.data.map { entity ->
-                        conversationSummaryToConversation(entity)
-                    },
-                    nextOffset = result.nextKey
-                )
-
-                is PagingSource.LoadResult.Error -> throw result.throwable
-                is PagingSource.LoadResult.Invalid -> ConversationPageResult(emptyList(), null)
-            }
-        } finally {
-            pagingSource.invalidate()
-        }
-    }
+    ): ConversationPageResult = loadConversationPage(
+        conversationDAO.getConversationsOfAssistantPaging(assistantId.toString()),
+        offset,
+        limit,
+    )
 
     suspend fun searchConversationsOfAssistantPage(
         assistantId: Uuid,
         titleKeyword: String,
         offset: Int,
         limit: Int,
-    ): ConversationPageResult {
-        val pagingSource = conversationDAO.searchConversationsOfAssistantPaging(
+    ): ConversationPageResult = loadConversationPage(
+        conversationDAO.searchConversationsOfAssistantPaging(
             assistantId = assistantId.toString(),
             searchText = titleKeyword
-        )
-        return try {
-            when (
-                val result = pagingSource.load(
-                    PagingSource.LoadParams.Refresh(
-                        key = if (offset == 0) null else offset,
-                        loadSize = limit,
-                        placeholdersEnabled = false
-                    )
-                )
-            ) {
-                is PagingSource.LoadResult.Page -> ConversationPageResult(
-                    items = result.data.map { entity ->
-                        conversationSummaryToConversation(entity)
-                    },
-                    nextOffset = result.nextKey
-                )
-
-                is PagingSource.LoadResult.Error -> throw result.throwable
-                is PagingSource.LoadResult.Invalid -> ConversationPageResult(emptyList(), null)
-            }
-        } finally {
-            pagingSource.invalidate()
-        }
-    }
+        ),
+        offset,
+        limit,
+    )
 
     suspend fun getUnfiledConversationsOfAssistantPage(
         assistantId: Uuid,
@@ -349,9 +307,7 @@ class ConversationRepository(
             messageFtsManager.deleteAllInTransaction()
             val allIds = conversationDAO.getAllIds()
             allIds.forEachIndexed { index, id ->
-                val entity = conversationDAO.getConversationById(id) ?: return@forEachIndexed
-                val conversation = conversationEntityToConversation(entity, loadMessageNodes(entity.id))
-                messageFtsManager.replaceConversationInTransaction(conversation)
+                messageFtsManager.insertConversationInTransaction(id, loadMessageNodes(id))
                 onProgress(index + 1, allIds.size)
             }
         }
@@ -417,16 +373,6 @@ class ConversationRepository(
             val current = conversationDAO.getConversationById(conversationId.toString()) ?: return@withTransaction
             conversationDAO.updatePinStatus(id = current.id, isPinned = !current.isPinned)
         }
-    }
-
-    /**
-     * 单列更新会话的文件夹归属，folderId 为 null 表示移出文件夹（未归类）。
-     */
-    suspend fun updateConversationFolderId(conversationId: Uuid, folderId: Uuid?) {
-        conversationDAO.updateFolderId(
-            id = conversationId.toString(),
-            folderId = folderId?.toString() ?: ""
-        )
     }
 
     private fun conversationSummaryToConversation(entity: LightConversationEntity): Conversation {

@@ -18,38 +18,38 @@ val Migration_15_16 = object : Migration(15, 16) {
         try {
             data class NodeRow(val id: String, val messages: List<UIMessage>, val selectIndex: Int)
 
-            // Get all distinct conversation IDs
-            val convCursor = db.query("SELECT DISTINCT conversation_id FROM message_node")
             val conversationIds = mutableListOf<String>()
-            while (convCursor.moveToNext()) {
-                conversationIds.add(convCursor.getString(0))
+            db.query("SELECT DISTINCT conversation_id FROM message_node").use { convCursor ->
+                while (convCursor.moveToNext()) {
+                    conversationIds.add(convCursor.getString(0))
+                }
             }
-            convCursor.close()
 
             var updatedConversations = 0
 
             for (conversationId in conversationIds) {
-                // Load all nodes for this conversation ordered by node_index
-                val nodeCursor = db.query(
+                val rows = mutableListOf<NodeRow>()
+                var hasParseFailure = false
+                db.query(
                     "SELECT id, messages, node_index, select_index FROM message_node WHERE conversation_id = ? ORDER BY node_index ASC",
                     arrayOf(conversationId)
-                )
-
-                val rows = mutableListOf<NodeRow>()
-                while (nodeCursor.moveToNext()) {
-                    val id = nodeCursor.getString(0)
-                    val messagesJson = nodeCursor.getString(1)
-                    val selectIndex = nodeCursor.getInt(3)
-                    runCatching {
-                        val messages = JsonInstant.decodeFromString<List<UIMessage>>(messagesJson)
-                        rows.add(NodeRow(id, messages, selectIndex))
-                    }.onFailure {
-                        Log.w(TAG, "migrate: failed to parse messages for node $id", it)
+                ).use { nodeCursor ->
+                    while (nodeCursor.moveToNext()) {
+                        val id = nodeCursor.getString(0)
+                        val messagesJson = nodeCursor.getString(1)
+                        val selectIndex = nodeCursor.getInt(3)
+                        runCatching {
+                            val messages = JsonInstant.decodeFromString<List<UIMessage>>(messagesJson)
+                            rows.add(NodeRow(id, messages, selectIndex))
+                        }.onFailure {
+                            hasParseFailure = true
+                            Log.w(TAG, "migrate: failed to parse messages for node $id, skipping conversation rewrite", it)
+                        }
                     }
                 }
-                nodeCursor.close()
 
-                if (rows.isEmpty()) continue
+                // 单节点解析失败时保留该会话原样，防止整会话 DELETE 物理丢弃未解析节点
+                if (hasParseFailure || rows.isEmpty()) continue
 
                 // Apply migration: merge TOOL role nodes into preceding ASSISTANT nodes,
                 // and convert legacy ToolCall/ToolResult parts to the unified Tool part

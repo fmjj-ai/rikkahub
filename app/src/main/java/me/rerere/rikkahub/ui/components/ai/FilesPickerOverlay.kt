@@ -2,7 +2,6 @@ package me.rerere.rikkahub.ui.components.ai
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -33,6 +32,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -69,6 +69,7 @@ internal fun FilesPickerOverlay(
     if (sheetState.hasExpandedState) {
         LaunchedEffect(sheetState) { sheetState.show() }
     }
+    val scrimColor = BottomSheetDefaults.ScrimColor
     val scrimAlpha by animateFloatAsState(
         targetValue = if (sheetState.targetValue == SheetValue.Hidden) 0f else 1f,
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
@@ -89,12 +90,16 @@ internal fun FilesPickerOverlay(
 
     Box(modifier.fillMaxSize().semantics { isTraversalGroup = true }) {
         // 只在整体附件浮层进出时改变遮罩，相机展开/缩回全程保持同一亮度。
-        Box(Modifier.fillMaxSize().background(
-            BottomSheetDefaults.ScrimColor.let { it.copy(alpha = it.alpha * scrimAlpha) },
-        ).clickable(
-            interactionSource = remember { MutableInteractionSource() }, indication = null,
-            onClickLabel = "关闭附件",
-        ) { dismissSheet() }.then(if (cameraPanel.showing) Modifier.clearAndSetSemantics { } else Modifier))
+        Box(
+            Modifier.fillMaxSize()
+                .drawBehind { drawRect(scrimColor, alpha = scrimAlpha) }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClickLabel = "关闭附件",
+                ) { dismissSheet() }
+                .then(if (cameraPanel.showing) Modifier.clearAndSetSemantics { } else Modifier),
+        )
 
         FilesPickerSheetLayer(cameraPanel) {
             // 安全区、输入法和面板内部的放置偏移全部留在全窗口合成层内部。

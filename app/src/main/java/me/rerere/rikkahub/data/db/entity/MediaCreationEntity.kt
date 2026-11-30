@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.data.db.entity
 
 import androidx.room.ColumnInfo
-import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -105,27 +104,4 @@ data class MediaCreationRecordEntity(
     val createAt: Long,
     @ColumnInfo("update_at")
     val updateAt: Long,
-)
-
-data class MediaCreationSessionWithStats(
-    @Embedded
-    val session: MediaCreationSessionEntity,
-    @ColumnInfo("node_count")
-    val nodeCount: Int,
-    @ColumnInfo("active_count")
-    val activeCount: Int,
-    @ColumnInfo("cover_outputs")
-    val coverOutputs: String?,
-)
-
-/**
- * 时间线上一项当前显示的记录，以及它在这一项的所有版本里排第几（从 0 开始）。
- */
-data class MediaCreationRecordWithVersion(
-    @Embedded
-    val record: MediaCreationRecordEntity,
-    @ColumnInfo("version_index")
-    val versionIndex: Int,
-    @ColumnInfo("version_count")
-    val versionCount: Int,
 )

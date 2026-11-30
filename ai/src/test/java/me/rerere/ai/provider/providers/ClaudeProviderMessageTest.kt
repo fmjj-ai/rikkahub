@@ -236,7 +236,7 @@ class ClaudeProviderMessageTest {
         assertEquals("Should have 2 tool_use blocks", 2, toolUseCount)
         assertEquals("Should have 2 tool_result blocks", 2, toolResultCount)
         // Note: Not all reasoning may be included depending on implementation
-        assertTrue("Should have thinking blocks", thinkingCount >= 0)
+        assertTrue("Should have thinking blocks", thinkingCount > 0)
 
         // Verify tool_use -> tool_result order
         for (i in 0 until result.size - 1) {

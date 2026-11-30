@@ -22,6 +22,7 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV1Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV2Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV4Migration
+import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV5Migration
 import kotlin.uuid.Uuid
 
 private const val TAG = "PreferencesStore"
@@ -33,7 +34,8 @@ private val Context.settingsStore by preferencesDataStore(
             PreferenceStoreV1Migration(),
             PreferenceStoreV2Migration(),
             PreferenceStoreV3Migration(),
-            PreferenceStoreV4Migration()
+            PreferenceStoreV4Migration(),
+            PreferenceStoreV5Migration()
         )
     }
 )
@@ -184,13 +186,21 @@ class SettingsStore internal constructor(
     /** 基于最新内存值原子更新；页面取消后仍完成落盘。 */
     suspend fun update(fn: (Settings) -> Settings) {
         awaitLoaded()
+        var shouldInvalidateTemplates = false
         synchronized(stateLock) {
-            val updated = fn(state.value)
+            val previous = state.value
+            val updated = fn(previous)
             if (updated.init) return
             val normalized = updated.normalized()
-            state.value = if (normalized == updated) updated else normalized
+            val next = if (normalized == updated) updated else normalized
+            shouldInvalidateTemplates = previous.assistants !== next.assistants ||
+                previous.modeInjections !== next.modeInjections ||
+                previous.lorebooks !== next.lorebooks
+            state.value = next
         }
-        invalidateTemplates()
+        if (shouldInvalidateTemplates) {
+            invalidateTemplates()
+        }
         withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.Default) {
             persistMutex.withLock {
                 val latest = state.value
@@ -238,57 +248,25 @@ class SettingsStore internal constructor(
 
     suspend fun updateAssistantModel(assistantId: Uuid, modelId: Uuid) {
         update { settings ->
-            settings.copy(
-                assistants = settings.assistants.map { assistant ->
-                    if (assistant.id == assistantId) {
-                        assistant.copy(chatModelId = modelId)
-                    } else {
-                        assistant
-                    }
-                }
-            )
+            settings.updateAssistant(assistantId) { it.copy(chatModelId = modelId) }
         }
     }
 
     suspend fun updateAssistantReasoningLevel(assistantId: Uuid, reasoningLevel: ReasoningLevel) {
         update { settings ->
-            settings.copy(
-                assistants = settings.assistants.map { assistant ->
-                    if (assistant.id == assistantId) {
-                        assistant.copy(reasoningLevel = reasoningLevel)
-                    } else {
-                        assistant
-                    }
-                }
-            )
+            settings.updateAssistant(assistantId) { it.copy(reasoningLevel = reasoningLevel) }
         }
     }
 
     suspend fun updateAssistantWebSearch(assistantId: Uuid, enabled: Boolean) {
         update { settings ->
-            settings.copy(
-                assistants = settings.assistants.map { assistant ->
-                    if (assistant.id == assistantId) {
-                        assistant.copy(enableWebSearch = enabled)
-                    } else {
-                        assistant
-                    }
-                }
-            )
+            settings.updateAssistant(assistantId) { it.copy(enableWebSearch = enabled) }
         }
     }
 
     suspend fun updateAssistantMcpServers(assistantId: Uuid, mcpServers: Set<Uuid>) {
         update { settings ->
-            settings.copy(
-                assistants = settings.assistants.map { assistant ->
-                    if (assistant.id == assistantId) {
-                        assistant.copy(mcpServers = mcpServers)
-                    } else {
-                        assistant
-                    }
-                }
-            )
+            settings.updateAssistant(assistantId) { it.copy(mcpServers = mcpServers) }
         }
     }
 
@@ -299,19 +277,13 @@ class SettingsStore internal constructor(
         quickMessageIds: Set<Uuid> = emptySet(),
     ) {
         update { settings ->
-            settings.copy(
-                assistants = settings.assistants.map { assistant ->
-                    if (assistant.id == assistantId) {
-                        assistant.copy(
-                            modeInjectionIds = modeInjectionIds,
-                            lorebookIds = lorebookIds,
-                            quickMessageIds = quickMessageIds,
-                        )
-                    } else {
-                        assistant
-                    }
-                }
-            )
+            settings.updateAssistant(assistantId) {
+                it.copy(
+                    modeInjectionIds = modeInjectionIds,
+                    lorebookIds = lorebookIds,
+                    quickMessageIds = quickMessageIds,
+                )
+            }
         }
     }
 }

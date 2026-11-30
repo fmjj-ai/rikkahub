@@ -36,7 +36,9 @@ object ExpressionCompiler {
                     requireGraph(name in functions || name in setOf("x", "pi", "e"),
                         "INVALID_EXPRESSION", "未知的函数或变量：$token（仅允许变量 x）")
                     if (name in functions) {
-                        val next = source.drop(index).firstOrNull { !it.isWhitespace() }
+                        var nextIndex = index
+                        while (nextIndex < source.length && source[nextIndex].isWhitespace()) nextIndex++
+                        val next = if (nextIndex < source.length) source[nextIndex] else null
                         requireGraph(next == '(', "INVALID_EXPRESSION", "函数 $token 需要括号")
                     }
                     expectOperand = name in functions
@@ -87,8 +89,9 @@ object ExpressionCompiler {
         return output.toString().trim()
     }
 
-    fun compile(source: String): CompiledExpression {
-        val normalized = normalize(source)
+    fun compile(source: String): CompiledExpression = compileNormalized(normalize(source))
+
+    internal fun compileNormalized(normalized: String): CompiledExpression {
         return try {
             val expression = ExpressionBuilder(normalized).variable("x").implicitMultiplication(false).build()
             val validation = expression.validate(false)

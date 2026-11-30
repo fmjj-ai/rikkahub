@@ -3,9 +3,17 @@ package me.rerere.rikkahub.data.visualization
 import kotlinx.serialization.json.*
 import kotlin.math.*
 
+private val HEX_COLOR_REGEX = Regex("#[0-9a-fA-F]{6}")
+private val COLOR_TOKENS = setOf("none", "@primary", "@onSurface", "@surface", "@outline", "@success", "@warning")
+
 object VizEngine {
     fun frame(spec: VizSpec, state: JsonObject, cache: VizCompiler? = null, previous: VizFrame? = null): VizFrame {
-        requireViz(spec.documentBytes - spec.initialStateBytes + VizLimits.structure(state) <= VizLimits.DOCUMENT_BYTES,
+        val stateBytes = if (state === spec.initialState && spec.initialStateBytes > 0) {
+            spec.initialStateBytes
+        } else {
+            VizLimits.structure(state)
+        }
+        requireViz(spec.documentBytes - spec.initialStateBytes + stateBytes <= VizLimits.DOCUMENT_BYTES,
             "当前状态使逻辑文档超过 64 KiB")
         val evaluator = VizEvaluator(state, data = spec.data, derived = spec.derived, cache = cache)
         val compiler = FrameCompiler(spec, evaluator, previous)
@@ -287,8 +295,7 @@ private class FrameCompiler(val spec: VizSpec, val evaluator: VizEvaluator, prev
     }
 
     private fun color(value: String) {
-        requireViz(value in setOf("none", "@primary", "@onSurface", "@surface", "@outline", "@success", "@warning") ||
-            Regex("#[0-9a-fA-F]{6}").matches(value), "颜色必须使用主题 token 或 #RRGGBB")
+        requireViz(value in COLOR_TOKENS || HEX_COLOR_REGEX.matches(value), "颜色必须使用主题 token 或 #RRGGBB")
     }
 }
 

@@ -917,7 +917,7 @@
   <string name="setting_provider_page_qr_decode_failed">解析二維碼失敗：%s</string>
   <string name="setting_provider_page_reasoning">推理</string>
   <string name="setting_provider_page_response_api">Response API</string>
-  <string name="setting_provider_page_response_api_warning">Response API是OpenAI新一代API，大部分提供商並不支持，如果你不知道這是什麼，不要開啟</string>
+  <string name="setting_provider_page_response_api_warning">Chat Completions 介面已過時，新款 GPT 等模型可能無法完整支援，推薦使用 Response API</string>
   <string name="setting_provider_page_save">保存</string>
   <string name="setting_provider_page_save_success">保存成功</string>
   <string name="setting_provider_page_scan_error">錯誤: %s</string>

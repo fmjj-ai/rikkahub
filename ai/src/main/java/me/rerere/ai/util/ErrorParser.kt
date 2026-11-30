@@ -6,10 +6,30 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Response
 
 class HttpException(
     message: String
 ) : RuntimeException(message)
+
+fun extractSseFailure(
+    t: Throwable?,
+    response: Response?,
+    defaultMessage: String = "Stream failed",
+): Throwable {
+    val bodyRaw = response?.body?.stringSafe()?.trim()
+    if (!bodyRaw.isNullOrEmpty()) {
+        runCatching { Json.parseToJsonElement(bodyRaw).parseErrorDetail() }
+            .getOrNull()
+            ?.let { return it }
+        if (response != null) {
+            return HttpException("HTTP ${response.code}: ${bodyRaw.take(300)}")
+        }
+    }
+    if (t != null) return t
+    if (response != null) return HttpException("HTTP ${response.code}")
+    return IllegalStateException(defaultMessage)
+}
 
 fun JsonElement.parseErrorDetail(): HttpException {
     return when (this) {

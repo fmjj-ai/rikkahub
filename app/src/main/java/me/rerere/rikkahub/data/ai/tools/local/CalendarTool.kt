@@ -427,7 +427,7 @@ private fun getDefaultCalendarId(context: Context): Long? {
     return null
 }
 
-private fun parseCalendarTime(raw: String, zone: ZoneId): ZonedDateTime {
+internal fun parseFlexibleTime(raw: String, zone: ZoneId): ZonedDateTime {
     val text = raw.trim()
     text.toLongOrNull()?.let { return Instant.ofEpochMilli(it).atZone(zone) }
     runCatching { return OffsetDateTime.parse(text).atZoneSameInstant(zone) }
@@ -436,3 +436,5 @@ private fun parseCalendarTime(raw: String, zone: ZoneId): ZonedDateTime {
     runCatching { return LocalDate.parse(text).atStartOfDay(zone) }
     error("Invalid time format: '$raw'. Use ISO-8601 date/date-time or epoch milliseconds.")
 }
+
+private fun parseCalendarTime(raw: String, zone: ZoneId): ZonedDateTime = parseFlexibleTime(raw, zone)

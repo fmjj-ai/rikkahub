@@ -60,6 +60,7 @@ internal fun ImageCropper(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val currentRefitSpec by rememberUpdatedState(refitSpec)
+    val scrimPath = androidx.compose.runtime.remember { Path() }
 
     Canvas(
         modifier = modifier
@@ -114,7 +115,7 @@ internal fun ImageCropper(
     ) {
         if (!state.isReady) return@Canvas
         drawCropImage(state)
-        drawScrim(state)
+        drawScrim(state, scrimPath)
         drawFrame(state)
     }
 }
@@ -146,14 +147,13 @@ private fun DrawScope.drawCropImage(state: ImageCropState) {
 }
 
 // 只盖住图片上框外的部分，图片外面本来就是背景色
-private fun DrawScope.drawScrim(state: ImageCropState) {
+private fun DrawScope.drawScrim(state: ImageCropState, path: Path) {
     val visible = state.imageRect.intersect(Rect(Offset.Zero, size))
     if (visible.isEmpty) return
-    val path = Path().apply {
-        fillType = PathFillType.EvenOdd
-        addRect(visible)
-        addRect(state.frame)
-    }
+    path.reset()
+    path.fillType = PathFillType.EvenOdd
+    path.addRect(visible)
+    path.addRect(state.frame)
     drawPath(path, ScrimColor)
 }
 

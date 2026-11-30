@@ -74,7 +74,6 @@ class ChatVM(
     private val _conversationId: Uuid = Uuid.parse(id)
     val conversation: StateFlow<Conversation> = chatService.getConversationFlow(_conversationId)
     val visualizationStore = me.rerere.rikkahub.ui.components.visualization.VizSessionStore()
-    var chatListInitialized by mutableStateOf(false) // 聊天列表是否已经滚动到底部
 
     // 聊天输入状态 - 保存在 ViewModel 中避免 TransactionTooLargeException
     val inputState = ChatInputState()
@@ -215,8 +214,9 @@ class ChatVM(
             withContext(Dispatchers.Default) {
                 val model = settings.getCurrentChatModel() ?: return@withContext ContextUsage()
                 val assistant = settings.getCurrentAssistant()
-                val system = if (assistant.allowConversationSystemPrompt && !conversation.customSystemPrompt.isNullOrBlank()) {
-                    conversation.customSystemPrompt.orEmpty()
+                val customPrompt = conversation.customSystemPrompt
+                val system = if (assistant.allowConversationSystemPrompt && !customPrompt.isNullOrBlank()) {
+                    customPrompt
                 } else assistant.systemPrompt
                 conversation.currentMessages.contextUsage(model, system, assistant.contextMessageLimit)
             }
@@ -314,7 +314,11 @@ class ChatVM(
             while (acceptedVisualizationEvents.size > 128) acceptedVisualizationEvents.iterator().run { next(); remove() }
             viewModelScope.launch {
                 try {
-                    chatService.getGenerationJobStateFlow(_conversationId).first()?.join()
+                    val activeJob = conversationJob.value
+                        ?: kotlinx.coroutines.withTimeoutOrNull(1_000) {
+                            chatService.getGenerationJobStateFlow(_conversationId).first { it != null }
+                        }
+                    activeJob?.join()
                 } finally { visualizationSendPending = false }
             }
             null

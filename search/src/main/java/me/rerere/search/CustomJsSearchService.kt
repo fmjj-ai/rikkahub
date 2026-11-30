@@ -55,7 +55,7 @@ object CustomJsSearchService : SearchService<SearchServiceOptions.CustomJsOption
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.CustomJsOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSearchCatching {
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
             val script = serviceOptions.searchScript.ifBlank { error("Search script is empty") }
 
@@ -73,7 +73,7 @@ object CustomJsSearchService : SearchService<SearchServiceOptions.CustomJsOption
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.CustomJsOptions
     ): Result<ScrapedResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSearchCatching {
             val script = serviceOptions.scrapeScript.ifBlank { error("Scrape script is empty") }
             val urlsJson = params["urls"]?.toString() ?: error("urls is required")
 

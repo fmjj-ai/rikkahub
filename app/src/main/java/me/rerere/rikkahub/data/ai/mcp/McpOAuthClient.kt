@@ -109,7 +109,9 @@ class McpOAuthClient(
                 addAll(wellKnownPrmUrls(serverUrl))
             }.distinct()
             for (url in candidates) {
-                val meta = runCatching { getJson<ProtectedResourceMetadata>(url) }.getOrNull()
+                val meta = runCatching { getJson<ProtectedResourceMetadata>(url) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrNull()
                 if (meta != null && meta.authorizationServers.isNotEmpty()) {
                     Log.i(TAG, "discoverProtectedResource: found via $url -> ${meta.authorizationServers}")
                     return@withContext meta
@@ -125,7 +127,9 @@ class McpOAuthClient(
     suspend fun discoverAuthorizationServer(issuer: String): AuthorizationServerMetadata =
         withContext(Dispatchers.IO) {
             for (url in wellKnownAsUrls(issuer)) {
-                val meta = runCatching { getJson<AuthorizationServerMetadata>(url) }.getOrNull()
+                val meta = runCatching { getJson<AuthorizationServerMetadata>(url) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrNull()
                 if (meta?.authorizationEndpoint != null && meta.tokenEndpoint != null) {
                     Log.i(TAG, "discoverAuthorizationServer: found via $url")
                     return@withContext meta
@@ -270,13 +274,14 @@ class McpOAuthClient(
                 val header = response.header("WWW-Authenticate") ?: return null
                 parseResourceMetadata(header)
             }
+        }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
         }.getOrNull()
     }
 
     private fun parseResourceMetadata(wwwAuthenticate: String): String? {
         // 例如: Bearer resource_metadata="https://host/.well-known/oauth-protected-resource", error="..."
-        val regex = Regex("resource_metadata=\"([^\"]+)\"")
-        return regex.find(wwwAuthenticate)?.groupValues?.getOrNull(1)
+        return RESOURCE_METADATA_REGEX.find(wwwAuthenticate)?.groupValues?.getOrNull(1)
     }
 
     private fun wellKnownPrmUrls(serverUrl: String): List<String> {
@@ -348,6 +353,7 @@ class McpOAuthClient(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val RESOURCE_METADATA_REGEX = Regex("resource_metadata=\"([^\"]+)\"")
 
         private fun base64Url(bytes: ByteArray): String =
             Base64.UrlSafe.encode(bytes).trimEnd('=')

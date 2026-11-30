@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.serialization)
@@ -8,27 +11,15 @@ android {
     compileSdk = 37
     defaultConfig { minSdk = 26 }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    tasks.withType<KotlinCompile>().configureEach {
+        compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
 dependencies {
-    constraints {
-        // 与宿主应用已解析的依赖版本对齐，独立 lint/测试不能退回浏览器库声明的旧版本。
-        implementation("androidx.collection:collection:1.6.0")
-        implementation("androidx.activity:activity:${libs.versions.activityCompose.get()}")
-        implementation("androidx.lifecycle:lifecycle-runtime:${libs.versions.lifecycleRuntimeKtx.get()}")
-        implementation("androidx.navigationevent:navigationevent:1.1.2")
-        implementation("androidx.savedstate:savedstate:1.4.0")
-        implementation("androidx.profileinstaller:profileinstaller:${libs.versions.profileinstaller.get()}")
-        implementation("androidx.compose.runtime:runtime-annotation:1.12.0-beta01")
-        implementation("androidx.annotation:annotation-experimental:1.5.1")
-        implementation("androidx.tracing:tracing:1.3.0")
-        implementation("org.jetbrains.kotlin:kotlin-reflect:${libs.versions.kotlin.asProvider().get()}")
-        implementation("org.jetbrains.kotlinx:kotlinx-io-core:0.9.1")
-        implementation("org.jetbrains.kotlinx:kotlinx-io-bytestring:0.9.1")
-    }
     api(libs.okhttp)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.core.ktx)

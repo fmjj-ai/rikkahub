@@ -61,8 +61,9 @@ object VizFenceScanner {
         }.mapIndexed { ordinal, item -> item.copy(fence = item.fence.copy(ordinal = ordinal)) }
     }
 
+    @OptIn(ExperimentalStdlibApi::class)
     fun digest(code: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(code.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        .digest(code.toByteArray(Charsets.UTF_8)).toHexString()
 
     /** 朗读和通知使用图名；历史、导出和模型上下文保留原始正文。 */
     fun readableText(source: String): String {

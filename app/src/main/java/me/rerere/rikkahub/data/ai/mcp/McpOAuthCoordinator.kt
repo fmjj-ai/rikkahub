@@ -111,6 +111,7 @@ internal class McpOAuthCoordinator(
                 persistOAuthState(config.id, updated)
                 config.clone(commonOptions = config.commonOptions.copy(oauth = updated))
             }.getOrElse {
+                if (it is CancellationException) throw it
                 Log.w(TAG, "Token refresh failed for ${config.commonOptions.name}: ${it.message}")
                 config
             }
@@ -125,6 +126,7 @@ internal class McpOAuthCoordinator(
         }
         return runCatching { oauthClient.discoverProtectedResource(config.serverUrl) }
             .onFailure {
+                if (it is CancellationException) throw it
                 Log.i(TAG, "OAuth probe failed for ${config.commonOptions.name}: ${it.message}")
             }
             .isSuccess
