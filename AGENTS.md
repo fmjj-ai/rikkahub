@@ -22,8 +22,10 @@ Windows 下集成校验优先使用 `scripts/Invoke-IntegrationChecks.ps1`。脚
 Kotlin 进程内编译和最多 2 个 worker，并在 `finally` 中执行 Gradle stop。不要一边长时间修改代码，
 一边留下已经完成的编译 daemon；不得按进程名批量终止 Java，只处理能确认归属本次构建的进程。
 
-Gradle 打包可能清理整个 variant 输出目录；构建前将需要保留的旧 APK 复制到独立 delivery/时间戳目录并校验哈希。
-不得把唯一的备份副本留在 app/build/outputs/apk/release 或 debug 等由打包任务直接管理的目录中。
+Android 正式 APK 统一从 `app/build/outputs/apk/release/` 交付。`:app:assembleGithubRelease` 会把签名 APK、
+`output-metadata.json` 和配套的 `baselineProfiles/` 从 GitHub 变体同步到该目录；不要从 `delivery/` 找最新版。
+`delivery/` 是 Git 忽略的本地历史归档。打包前，若旧 APK 仍需保留且没有相同哈希的归档，将其备份到
+`delivery/<时间戳>/` 并核对 SHA-256。`app/build/` 下的产物会随 `clean` 消失，不能作为唯一备份。
 
 最终验收构建期间冻结源码；构建过程中改文件可能收到上一份输入快照的错误，需先核对当前源文件，
 不要按旧错误反复修改或叠加启动构建。阶段验证结束后清理后台，再开始下一批修改。
@@ -72,6 +74,18 @@ CameraX 原生预览不得放入缩放、位移或淡出的 Compose 转场层；
 账号 OAuth 凭据仅由账号管理器写入；配置页保存必须保留最新令牌，分享、二维码导入和 Web 设置事件必须脱敏。
 刷新令牌按提供商串行处理并使用独立 HTTP 调度器，避免 401 鉴权阻塞占满推理调度器后无法完成刷新。
 账号模型目录返回的能力和上下文窗口不得被通用模型注册表覆盖；账号提供商不得转换或合并到 API Key 多协议配置。
+
+### Responses 会话缓存
+
+2026-11-30，用户实测 `2.4.3-english-v19`（`9dea56d9`）修复了普通 API Key 中转的缓存命中问题。
+历史上 `04e10152` 改的是命中率统计与显示；`ca3c2ade` 为 ChatGPT 登录账号接入了会话标识。
+这两处都不能证明普通 Responses 请求已携带标识：v18 的编码器虽支持 `prompt_cache_key`，主聊天却没有传入会话 ID。
+
+合并上游或重构时，保留 `ChatService → GenerationHandler → chatGenerationParams → ResponseAPI` 的完整传递链。
+普通 API Key Responses 默认用持久化的 `Conversation.id` 同时填充 JSON `prompt_cache_key` 和请求头 `X-Session-ID`；
+同一对话的流式、非流式、重新生成、工具续答及共用聊天前缀的普通压缩均沿用该 ID，不按请求或当前第一条消息生成。
+回归时同时检查应用侧协议选择和实际发出的头与 JSON（`CompressionPolicyTest`、`ResponseSessionRequestTest`），
+不要只检查界面命中率或编码器里是否存在字段；不要把中转头加到 Chat Completions 或覆盖账号端点原有头。
 
 ## Testing Guidelines
 

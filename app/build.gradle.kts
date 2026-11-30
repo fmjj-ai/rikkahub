@@ -1,3 +1,4 @@
+import com.android.build.api.artifact.SingleArtifact
 import com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
@@ -147,6 +148,18 @@ composeCompiler {
     stabilityConfigurationFiles.add(
         project.layout.projectDirectory.file("compose_compiler_config.conf")
     )
+}
+
+androidComponents {
+    onVariants(selector().withName("githubRelease")) { variant ->
+        val publishApks = tasks.register<Sync>("publishGithubReleaseApks") {
+            from(variant.artifacts.get(SingleArtifact.APK))
+            into(layout.buildDirectory.dir("outputs/apk/release"))
+            // 只清理上一版构建产物，保留用户放在交付目录的其他文件。
+            preserve { exclude("app-github-*-release.apk", "output-metadata.json", "baselineProfiles/**") }
+        }
+        tasks.matching { it.name == "assembleGithubRelease" }.configureEach { dependsOn(publishApks) }
+    }
 }
 
 tasks.register("buildAll") {
